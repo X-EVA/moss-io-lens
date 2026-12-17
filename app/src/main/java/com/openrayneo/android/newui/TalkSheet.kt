@@ -16,7 +16,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,6 +35,7 @@ import com.openrayneo.android.ConversationMode
 import com.openrayneo.android.ConversationSource
 import com.openrayneo.android.LinkPhase
 import com.openrayneo.android.LocalAsr
+import kotlinx.coroutines.delay
 
 /**
  * Talk sheet — the center dock button finally has somewhere to go.
@@ -52,6 +55,21 @@ internal fun TalkSheet(model: com.openrayneo.android.AppModel, onClose: () -> Un
     androidx.activity.compose.BackHandler { onClose() }
     var mode by remember { mutableStateOf(if (conv.running) conv.mode else ConversationMode.DAILY) }
 
+    // 一轮回答说完后就没人管这块浮层了：20 秒没新输出、没碰屏幕就自己收起来。
+    // 计时以「最后一条字幕 + 是否还在听 + 手指有没有碰过」为键，任何一条变化都从头数。
+    var touchedAt by remember { mutableIntStateOf(0) }
+    var remaining by remember { mutableIntStateOf(0) }
+    val idleCountdown = !conv.running && conv.segments.isNotEmpty()
+    LaunchedEffect(conv.segments.size, conv.running, touchedAt) {
+        if (!idleCountdown) { remaining = 0; return@LaunchedEffect }
+        for (left in AUTO_CLOSE_SECONDS downTo 1) {
+            remaining = left
+            delay(1000)
+        }
+        remaining = 0
+        onClose()
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -64,7 +82,7 @@ internal fun TalkSheet(model: com.openrayneo.android.AppModel, onClose: () -> Un
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
                 .background(LensColors.Surface)
-                .clickable(interactionSource = scrim, indication = null) { }
+                .clickable(interactionSource = scrim, indication = null) { touchedAt++ }
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp),
         ) {
@@ -165,6 +183,19 @@ internal fun TalkSheet(model: com.openrayneo.android.AppModel, onClose: () -> Un
                 }
             }
 
+            Spacer(Modifier.height(8.dp))
+            Text(
+                when {
+                    conv.running -> "一轮说完后 $AUTO_CLOSE_SECONDS 秒自动收起，点麦克风可以提前结束"
+                    remaining in 1..AUTO_CLOSE_SECONDS -> "$remaining 秒后自动收起 · 碰一下这块面板重新计时"
+                    else -> "回答输出完之后 $AUTO_CLOSE_SECONDS 秒自动收起"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (remaining in 1..5) LensColors.Warning else LensColors.TextFaint,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+            )
+
             val err = model.error
             if (!err.isNullOrBlank()) {
                 Spacer(Modifier.height(10.dp))
@@ -180,6 +211,9 @@ internal fun TalkSheet(model: com.openrayneo.android.AppModel, onClose: () -> Un
         }
     }
 }
+
+/** 一轮说完后浮层自己收起来的等待秒数。 */
+private const val AUTO_CLOSE_SECONDS = 20
 
 @Composable
 private fun Pill(text: String, on: Boolean, onClick: (() -> Unit)? = null) {

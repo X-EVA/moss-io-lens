@@ -215,7 +215,7 @@ internal fun SettingsScreen(model: com.openrayneo.android.AppModel) {
                     style = MaterialTheme.typography.bodySmall, color = LensColors.TextMuted,
                 )
                 Text(
-                    "Moss · 旁听助手 v1.4.0-moss · 全程本机运行，模型只出文字",
+                    "Moss · 旁听助手 v1.4.1-moss · 全程本机运行，模型只出文字",
                     style = MaterialTheme.typography.bodySmall, color = LensColors.TextFaint,
                     modifier = Modifier.padding(top = 6.dp),
                 )
@@ -226,3 +226,4 @@ internal fun SettingsScreen(model: com.openrayneo.android.AppModel) {
         if (showApi) ApiSheet(model) { showApi = false }
     }
 }
+
