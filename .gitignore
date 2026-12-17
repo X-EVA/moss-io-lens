@@ -34,3 +34,7 @@ Thumbs.db
 *.bak2*
 _backup*/
 docs/_tools*.json
+
+# 本地截图
+fw_*.png
+ui*.xml

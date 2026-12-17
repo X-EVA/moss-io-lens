@@ -4,7 +4,7 @@
 
 这是叠在公开项目 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo)（Apache-2.0）之上的安卓端分支，产品名 **Moss**。上游提供连接、协议编解码与基础 UI；本仓库负责本机 Agent、语音链路、镜屏仲裁、设备设置与自建固件扩展。
 
-> 当前版本 `1.3.0-moss`（versionCode 40）。Debug 包名 `com.openrayneo.android.lens`，可与上游探针包共存。
+> 当前版本 `1.4.0-moss`（versionCode 41）。Debug 包名 `com.openrayneo.android.lens`，可与上游探针包共存。
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：本项目不提供固件镜像、固件部分未上真机、刷机可能变砖且掉保修、录音转写需自行合规。
 
@@ -14,7 +14,7 @@
 - **导航 + 歌词 HUD**：从本机 3081 数据源渲染到镜片或 0x14 提词器页，路口箭头、剩余距离、当前句与下一句。
 - **语音对话**：Silero VAD 断句 → GTCRN 降噪 → SenseVoice 终稿 / 流式 Zipformer 或 Paraformer 中间态 → 本机 Agent 或自带模型 API 回答 → 语音与字幕回推。
 - **设备设置**：亮度、显示高度/距离、抬头唤醒角度、自动休眠、头控、旋钮、语音唤醒词、语言、隐私开关、单位，全部走官方 0x0F 协议。
-- **固件**：官方 OTA（0x09）、版本查询、包体预检；Moss 自建扩展用 0xF0 自定义握手查询固件版本与能力位。
+- **固件**：官方 OTA（0x09）、版本查询、包体预检；设置 → 固件升级里可选包、预检、直接推给眼镜（页首就是风险声明，推送前必须勾选确认）。Moss 自建扩展用 0xF0 自定义握手查询固件版本与能力位。
 - **对外接口**：本机 MCP 端点（`127.0.0.1:3090/mcp`）暴露 32 个工具，外部 Agent 读一份文档即可操作眼镜。
 - **自带模型**：任何 OpenAI 兼容的 `base_url + model + key` 都能填进来，支持备用链；Key 用 Android Keystore 加密保存在本机。
 
@@ -54,7 +54,7 @@ app/src/main/java/com/openrayneo/android/
   GlassesVoiceTransport.kt  0x0D 语音上下行（增量字幕）
   LocalAsr.kt / SpeechDenoiser.kt / ConversationASR.kt  语音链路
   GlassesDeviceSettings.kt  0x0F 设备设置
-  OtaController.kt          0x09 固件升级
+  OtaController.kt          0x09 固件升级（客户端，UI 在 newui/FirmwareScreen.kt）
   MossFirmware.kt           0xF0 0x7E 自建固件握手（版本/能力位）
   McpServer.kt              本机 MCP（JSON-RPC over HTTP，Bearer 鉴权）
   GlassesArtwork.kt         产品展示（单张静态图，无实时渲染）
@@ -95,3 +95,4 @@ docs/                        接入文档、API 说明、工具清单、协议�
 本仓库代码以 Apache-2.0 发布，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。上游 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 同样为 Apache-2.0；语音链路依赖 sherpa-onnx、Silero VAD、SenseVoice、GTCRN、campplus 等开源模型，界面里的产品图 `rayneo_io_hero.png` 仅用于本项目的产品展示，不代表雷鸟官方授权。
 
 本项目与雷鸟创新（RayNeo）无隶属关系，固件改动仅供个人研究，刷写风险自担。
+

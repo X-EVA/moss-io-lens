@@ -25,6 +25,7 @@ internal fun SettingsScreen(model: com.openrayneo.android.AppModel) {
     var showCapabilities by remember { mutableStateOf(false) }
     var showApi by remember { mutableStateOf(false) }
     var showDeviceSettings by remember { mutableStateOf(false) }
+    var showFirmware by remember { mutableStateOf(false) }
 
     if (showCapabilities) {
         CapabilityScreen(model) { showCapabilities = false }
@@ -32,6 +33,10 @@ internal fun SettingsScreen(model: com.openrayneo.android.AppModel) {
     }
     if (showDeviceSettings) {
         DeviceSettingsScreen(model, onBack = { showDeviceSettings = false })
+        return
+    }
+    if (showFirmware) {
+        FirmwareScreen(model, onBack = { showFirmware = false })
         return
     }
 
@@ -51,6 +56,11 @@ internal fun SettingsScreen(model: com.openrayneo.android.AppModel) {
                 "眼镜设置",
                 "显示亮度、画面高度与距离、唤醒角度、自动休眠、头控、旋钮、语音唤醒、语言、隐私与单位",
             ) { showDeviceSettings = true }
+
+            SettingsEntry(
+                "固件升级",
+                "选包、预检、把固件推给眼镜 · 会写坏设备，进去先读风险声明",
+            ) { showFirmware = true }
 
             LensCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -205,7 +215,7 @@ internal fun SettingsScreen(model: com.openrayneo.android.AppModel) {
                     style = MaterialTheme.typography.bodySmall, color = LensColors.TextMuted,
                 )
                 Text(
-                    "Moss · 旁听助手 v1.3.0-moss · 全程本机运行，模型只出文字",
+                    "Moss · 旁听助手 v1.4.0-moss · 全程本机运行，模型只出文字",
                     style = MaterialTheme.typography.bodySmall, color = LensColors.TextFaint,
                     modifier = Modifier.padding(top = 6.dp),
                 )
