@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Moss mark: three broken concentric rings (radar / listening) + a solid pupil.
+     108x108 viewport, artwork kept inside the 66dp adaptive-icon safe circle. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- outer ring, R=30 -->
+    <path
+        android:pathData="M84,54 A30,30 0 0 1 54,84"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M39,79.98 A30,30 0 0 1 28.02,39"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M39,28.02 A30,30 0 0 1 79.98,39"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- middle ring, R=21.5 -->
+    <path
+        android:pathData="M64.75,72.62 A21.5,21.5 0 0 1 35.38,64.75"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M32.5,54 A21.5,21.5 0 0 1 54,32.5"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M64.75,35.38 A21.5,21.5 0 0 1 72.62,64.75"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- inner ring, R=13 -->
+    <path
+        android:pathData="M67,54 A13,13 0 0 1 54,67"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M47.5,65.26 A13,13 0 0 1 42.74,47.5"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M47.5,42.74 A13,13 0 0 1 65.26,47.5"
+        android:strokeColor="#5EFFA3"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+
+    <!-- pupil -->
+    <path
+        android:pathData="M54,49.8 A4.2,4.2 0 1 0 54,58.2 A4.2,4.2 0 1 0 54,49.8"
+        android:fillColor="#5EFFA3" />
+</vector>

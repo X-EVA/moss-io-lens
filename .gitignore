@@ -1,0 +1,36 @@
+# Gradle / Android
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+captures/
+
+# 二进制依赖与模型权重：用 scripts/prepare-android-voice.sh 下载，不入库
+app/libs/*.aar
+app/libs/*.jar
+app/src/main/assets/voice-models/*.onnx
+
+# 签名与凭据
+*.jks
+*.keystore
+*.lineage
+keystore.properties
+
+# 构建与验证产物
+*.log
+verify_*.png
+verify_*.xml
+screenshot*.png
+app/build/outputs/
+
+# 系统
+.DS_Store
+Thumbs.db
+# 调试备份
+*.bak
+*.bak2*
+_backup*/
+docs/_tools*.json

@@ -1,0 +1,14 @@
+<resources>
+    <color name="brand_pine">#256B52</color>
+    <color name="launcher_background">#080B0F</color>
+    <style name="Theme.OpenRayneo" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/launcher_background</item>
+        <item name="android:windowSplashScreenBackground">#080B0F</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_wave_mark</item>
+        <item name="android:windowSplashScreenAnimationDuration">300</item>
+        <item name="android:colorAccent">#5EFFA3</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

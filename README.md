@@ -1,0 +1,81 @@
+# Moss（OpenLens）· 雷鸟 iO 旁听助手
+
+把雷鸟 iO 智能眼镜接到本机 AI：镜片滚动字幕、导航/歌词 HUD、语音唤醒对话、固件升级、设备设置，以及一个只监听本机的 MCP 端点，让任何外部 Agent 直接驱动眼镜。
+
+这是叠在公开项目 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo)（Apache-2.0）之上的安卓端分支，产品名 **Moss**。上游提供连接、协议编解码与基础 UI；本仓库负责本机 Agent、语音链路、镜屏仲裁、设备设置与自建固件扩展。
+
+> 当前版本 `1.3.0-moss`（versionCode 40）。Debug 包名 `com.openrayneo.android.lens`，可与上游探针包共存。
+
+## 能做什么
+
+- **镜屏字幕**：语音识别结果按增量后缀推送到镜片，避免重复叠字；540×220 页面常驻刷新。
+- **导航 + 歌词 HUD**：从本机 3081 数据源渲染到镜片或 0x14 提词器页，路口箭头、剩余距离、当前句与下一句。
+- **语音对话**：Silero VAD 断句 → GTCRN 降噪 → SenseVoice 终稿 / 流式 Zipformer 或 Paraformer 中间态 → 本机 Agent 或自带模型 API 回答 → 语音与字幕回推。
+- **设备设置**：亮度、显示高度/距离、抬头唤醒角度、自动休眠、头控、旋钮、语音唤醒词、语言、隐私开关、单位，全部走官方 0x0F 协议。
+- **固件**：官方 OTA（0x09）、版本查询、包体预检；Moss 自建扩展用 0xF0 自定义握手查询固件版本与能力位。
+- **对外接口**：本机 MCP 端点（`127.0.0.1:3090/mcp`）暴露 32 个工具，外部 Agent 读一份文档即可操作眼镜。
+- **自带模型**：任何 OpenAI 兼容的 `base_url + model + key` 都能填进来，支持备用链；Key 用 Android Keystore 加密保存在本机。
+
+## 装好之后要自己做的三件事
+
+APK 里不带大模型，也故意不做首次启动的弹窗引导——说明写在文档里，装的人自己选要不要，应用本身不背着这些负担。
+
+1. **按需下载语音模型**：设置 → 语音模型。识别（SenseVoice，240 MB）、说话人（CAM++，28 MB）、分段（pyannote，6 MB）各自一个按钮，可下载可删除；人声检测与降噪两件小模型随包内置。不装识别模型就只有云端转写，不装 CAM++ 就只分段不认人，其它功能不受影响。
+2. **填模型 API**：设置 → 模型 API，填任意 OpenAI 兼容的 `base_url / model / key`，可加备用链。Key 用 Android Keystore 存在本机，不上传。
+3. **（可选）接管 Agent**：设置 → MCP 接入，复制 `URL + Token`，把地址给你的外部 Agent。接法见 [docs/AGENT-INTEGRATION.md](docs/AGENT-INTEGRATION.md)。
+
+配对眼镜走应用内现有的五步引导（蓝牙配对没法在文档里完成），其余设置项在“设置 → 眼镜设置”里，与官方 App 一一对应。
+
+## 构建
+
+前置：JDK 17、Android SDK 36（build-tools 36.0.0）、NDK 可选。
+
+```bash
+# 1. 取 sherpa-onnx AAR 与两件内置小模型（VAD 644 KB、GTCRN 536 KB）
+bash scripts/prepare-android-voice.sh
+
+# 2. 编译
+./gradlew :app:assembleDebug        # 产物 app/build/outputs/apk/debug/app-debug.apk
+```
+
+识别、说话人、分段三个大模型不进 APK，装好后在应用里按需下载。脚本只负责能编译的最小集合，`OPENRAYNEO_VOICE_MODELS_ONLY=1` 可跳过重新拉 AAR。
+
+`local.properties` 里的 `sdk.dir`、签名材料与 Key 一律不入库。
+
+## 目录
+
+```
+app/src/main/java/com/openrayneo/android/
+  BridgeService.kt          连接状态机、显示仲裁、工具注册、MCP 接线
+  GlasslyWire/Link/Controller.kt  业务通道 0xF0 的分片、序号与页面绘制
+  GlassesDisplay.kt         镜屏 20×5 网格与像素页
+  GlassesVoiceTransport.kt  0x0D 语音上下行（增量字幕）
+  LocalAsr.kt / SpeechDenoiser.kt / ConversationASR.kt  语音链路
+  GlassesDeviceSettings.kt  0x0F 设备设置
+  OtaController.kt          0x09 固件升级
+  MossFirmware.kt           0xF0 0x7E 自建固件握手（版本/能力位）
+  McpServer.kt              本机 MCP（JSON-RPC over HTTP，Bearer 鉴权）
+  GlassesArtwork.kt         产品展示（单张静态图，无实时渲染）
+  VoiceModelStore.kt        语音模型的按需下载、删除与路径解析
+  newui/                    Moss 视觉层
+docs/                        接入文档、API 说明、工具清单、协议摘要
+```
+
+## 文档
+
+- [docs/AGENT-INTEGRATION.md](docs/AGENT-INTEGRATION.md)：给别的 Agent 看的接入说明（连接、鉴权、调用示例、推荐流程）。
+- [docs/TOOLS.md](docs/TOOLS.md)：32 个工具的清单与参数要点。
+- [docs/API.md](docs/API.md)：自带模型 API、语音模型、本机接口一览。
+- [docs/PROTOCOL.md](docs/PROTOCOL.md)：帧格式、各业务通道用途、0xF0 Moss 扩展规范。
+
+## 隐私
+
+- 模型 Key 只存在本机 Keystore，不上传、不入库；换机需重填。
+- 语音识别默认全离线；只有你配置的模型接口会收到转写文本。
+- MCP 只绑定 `127.0.0.1`，需要 Bearer Token；跨设备请用 `adb forward` 自行打隧道。
+
+## 许可证与致谢
+
+本仓库代码以 Apache-2.0 发布，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。上游 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 同样为 Apache-2.0；语音链路依赖 sherpa-onnx、Silero VAD、SenseVoice、GTCRN、campplus 等开源模型，界面里的产品图 `rayneo_io_hero.png` 仅用于本项目的产品展示，不代表雷鸟官方授权。
+
+本项目与雷鸟创新（RayNeo）无隶属关系，固件改动仅供个人研究，刷写风险自担。

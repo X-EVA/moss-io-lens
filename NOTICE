@@ -1,0 +1,33 @@
+Moss (OpenLens) — 雷鸟 iO 旁听助手
+Copyright 2026 Tobi1chi and the Moss contributors
+Licensed under the Apache License, Version 2.0 (see LICENSE)
+
+本产品是 OpenRayneo 的二次开发分支。
+
+上游项目
+  OpenRayneo — https://github.com/Tobi1chi/OpenRayneo
+  Copyright 2026 Tobi1chi
+  License: Apache-2.0
+  本仓库沿用其包名（com.openrayneo.android）、连接层、协议编解码与部分界面代码，
+  修改过的文件保留原有版权头，新增文件标注同样的 SPDX 标识。
+
+第三方组件 / 模型
+  sherpa-onnx (k2-fsa)                      Apache-2.0    本地语音识别、降噪、VAD 运行时
+  Silero VAD                                MIT           silero-vad.onnx
+  SenseVoice (FunAudioLLM)                  Apache-2.0    终稿识别权重 model.int8.onnx
+  GTCRN (Xiaobin Rui et al.)                MIT           gtcrn_simple.onnx 降噪模型
+  campplus (3D-Speaker / Alibaba)           Apache-2.0    说话人嵌入 campplus-zh-16k.onnx
+  Streaming Zipformer / Paraformer (k2-fsa) Apache-2.0    中间态识别权重
+  AndroidX / Jetpack Compose                Apache-2.0    界面
+
+资产
+  res/drawable-nodpi/rayneo_io_hero.png
+                                产品外观照片，仅用于本项目的界面展示；
+                                雷鸟（RayNeo）为其产品外观的权利人，本项目与雷鸟创新无隶属关系。
+
+  （早期版本曾内置 rayneo-io.glb 与离线烘焙的 WebP 动画，演示效果不佳且白占算力，
+    已连同 Filament 依赖一起移除。）
+
+不在本仓库内的内容
+  官方固件包、官方 APK、用户录音与转写、任何 API Key 或签名材料。
+  仓库中的固件工具只做传输与校验，不包含厂商固件二进制。
