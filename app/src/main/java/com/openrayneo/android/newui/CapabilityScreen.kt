@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import com.openrayneo.android.LinkPhase
 import com.openrayneo.android.LocalAsr
+import com.openrayneo.android.newui.kit.SubPageHeader
 import org.json.JSONObject
 
 /**
@@ -64,23 +65,11 @@ internal fun CapabilityScreen(model: com.openrayneo.android.AppModel, onBack: ()
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 8.dp, end = 20.dp, top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Outlined.ArrowBack, "返回", tint = LensColors.TextMuted) }
-            Column(Modifier.weight(1f)) {
-                Text("功能全景", style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    "这个 App 能做的全部事情 · 22 个工具、六个现场",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LensColors.Accent,
-                )
-            }
-        }
+        SubPageHeader(
+            title = "功能全景",
+            subtitle = "这个 App 能做的全部事情 · 32 个工具、六个现场",
+            onBack = onBack,
+        )
 
         // ---- last tool result, kept at the top so feedback is where the eye lands ----
         if (result.isNotBlank()) {

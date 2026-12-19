@@ -23,6 +23,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.openrayneo.android.newui.kit.QuietPill
+import com.openrayneo.android.newui.kit.SubPageHeader
 import com.openrayneo.android.AppModel
 import com.openrayneo.android.BuildConfig
 import com.openrayneo.android.LinkPhase
@@ -116,16 +118,12 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
     val running = status.optString("stage") in setOf("preparing", "preflightVersion", "preflightBattery", "preflightSpace", "preflightIdle", "openingTransferPage", "waitingRequest", "sendingVersion", "transferring", "installing")
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack) { Text("← 返回", color = LensColors.Accent) }
-            Spacer(Modifier.weight(1f))
-            Text("固件升级", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { tool("firmware_status", "刷新状态") }) { Text("状态", color = LensColors.Accent) }
-        }
+        SubPageHeader(
+            title = "固件升级",
+            subtitle = if (running) "正在处理 · 别断开连接" else "选包、预检、推送",
+            onBack = onBack,
+            action = { QuietPill("刷新状态", onClick = { tool("firmware_status", "刷新状态") }) },
+        )
 
         // ---- 风险声明（页面第一屏就是它，不是折叠在设置深处）----
         Column(

@@ -12,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.openrayneo.android.newui.kit.QuietPill
+import com.openrayneo.android.newui.kit.SubPageHeader
 import com.openrayneo.android.AppModel
 import com.openrayneo.android.BuildConfig
 import com.openrayneo.android.LinkPhase
@@ -31,24 +33,53 @@ internal fun DeviceSettingsScreen(model: AppModel, onBack: () -> Unit) {
     val ds = model.service().deviceSettings
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← 返回", color = LensColors.Accent) }
-            Spacer(Modifier.weight(1f))
-            Text("眼镜设置", style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { model.attempt { ds.refresh() } }, enabled = connected && !snapshot.busy) {
-                Text("读取", color = if (connected && !snapshot.busy) LensColors.Accent else LensColors.TextFaint)
-            }
-        }
-        if (snapshot.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        Text(
-            if (connected) snapshot.notice else "请先在眼镜页连接眼镜",
-            style = MaterialTheme.typography.bodySmall,
-            color = LensColors.TextMuted,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+        SubPageHeader(
+            title = "眼镜设置",
+            subtitle = if (connected) "亮度、画面、唤醒、头控、旋钮、语言、隐私" else "请先在眼镜页连接眼镜",
+            onBack = onBack,
+            action = {
+                QuietPill(
+                    "读取",
+                    onClick = { model.attempt { ds.refresh() } },
+                    enabled = connected && !snapshot.busy,
+                )
+            },
         )
+        if (snapshot.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        // 「未连接」已经写在顶栏副标题上，这里不再重复一遍；只在连接后有时才占用正文。
+        if (connected && snapshot.notice.isNotBlank()) {
+            Text(
+                snapshot.notice,
+                style = MaterialTheme.typography.bodySmall,
+                color = LensColors.TextMuted,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+        }
 
         val moss = model.state.mossFirmware
+        // 未连接时整页只剩一张版本卡，底下大片空白会让人以为页面没加载完。
+        // 用一张卡把「连上之后能看到什么」说清楚，并且不给假按钮。
+        if (!connected) {
+            LensCard {
+                Text("连上眼镜后这里会有", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                listOf(
+                    "亮度：1–17 档，松手才下发",
+                    "画面：视野高度 1–6 档、距离 1–3 档，写入后回读确认",
+                    "唤醒：语音唤醒开关、唤醒词、抬头唤醒",
+                    "操作：头控、旋钮、屏幕方向",
+                    "其他：语言、单位、隐私、自动休眠",
+                ).forEach {
+                    Text("· $it", style = MaterialTheme.typography.bodySmall, color = LensColors.TextMuted)
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "现在只读得到本机 App 版本，眼镜那边一项都读不到。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LensColors.TextFaint,
+                )
+            }
+        }
         LensCard {
             Text("版本与扩展", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))

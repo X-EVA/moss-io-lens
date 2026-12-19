@@ -114,6 +114,53 @@ fun SectionHeader(title: String, sub: String? = null, modifier: Modifier = Modif
     }
 }
 
+/**
+ * 二级页统一的顶栏：左边一颗返回圆钮，中间标题 + 一行副标题，右边留一个动作槽。
+ *
+ * 之前三个二级页各写一套「← 返回 + 居中标题 + 右侧文字动作」，字号和边距都不一样，
+ * 从设置页点进去像换了个 App。这里收成一处。
+ */
+@Composable
+fun SubPageHeader(
+    title: String,
+    subtitle: String? = null,
+    onBack: () -> Unit,
+    action: @Composable (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val p = LocalMonet.current
+    Row(
+        modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(p.cardRaised)
+                .clickable(onClick = onBack),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("‹", style = androidx.compose.material3.MaterialTheme.typography.titleLarge, color = p.ink)
+        }
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Text(
+                title,
+                style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+                color = p.ink,
+            )
+            if (subtitle != null) {
+                Text(
+                    subtitle,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = p.inkFaint,
+                )
+            }
+        }
+        action?.invoke()
+    }
+}
+
 /** Label on the left, value on the right, hairline between rows handled by the caller. */
 @Composable
 fun InfoRow(label: String, value: String, valueTint: Color? = null, modifier: Modifier = Modifier) {
