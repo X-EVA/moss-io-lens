@@ -93,7 +93,7 @@ internal class LocalBrain(
 5. system 末尾有一段【当前状态】，里面是刚才从手机里读出来的真实数据：待办条目与 id、今天日程、眼镜连接、导航、歌词、天气、在放的歌。用户问这些，直接用那段回答，**不要再调 device_state / nav_current / lyrics_current / todo_local_list / weather_now / music_current 去重复查一遍**（查了也是同样的数据，还多花一轮）。问天气而状态里没有 weather 字段时才调 weather_now；问"放什么歌"而状态里没有 song 时才调 music_current。
 6. 用户说"停一下/暂停/下一首/继续放"这类控制，直接调 music_control，不要只口头答应。用户说"把天气换成某城市"调 weather_pin（会弹确认卡）。"眼镜首页显示什么天气"类问题用状态里的 weather 回答，不要调 weather_push。
 7. 只有三种情况才调工具：①快照明确写了"读取失败/读不到"；②用户要看快照没覆盖的范围（更多待办、别的日期、搜索）；③用户要改数据。快照里没有的东西一律不许凭空说存在或不存在。
-8. 用户说"做个XX工具/帮我做一个能…的应用"（计时/清单/打卡/记录类）：先调 toolbox_create 传 module JSON 校验；它返回 ok=true 就把 preview 摘要告诉用户并调 toolbox_install（会弹确认卡）；返回 ok=false 就按 errors 修正后重新调 toolbox_create，最多重试 2 次，仍失败就如实说没做成、建议从模板起步。绝不口头说"做好了"却没调这两个工具。提词器、固件、写代码类请求一律拒绝，不生成工具。"""
+8. 用户说"做个XX工具/帮我做一个能…的应用"（计时/清单/打卡/记录类）：先调 toolbox_create 传 module JSON 校验；它返回 ok=true 就把 preview 摘要告诉用户并调 toolbox_install（会弹确认卡）；返回 ok=false 就按 errors 修正后重新调 toolbox_create，最多重试 2 次，仍失败就如实说没做成、建议从模板起步。用户要给**已装好的**工具"再加一个动作/再加一道菜/再加一个习惯"：直接调 toolbox_item_add（只加内容、不重建、不弹确认卡），不要重跑 install。绝不口头说"做好了"却没调工具。提词器、固件、写代码类请求一律拒绝，不生成工具。"""
         // P0 whitelist — only these tools are exposed to the model (50+ tools全发会爆预算).
         val TOOL_WHITELIST = setOf(
             "nav_current", "lyrics_current", "device_state", "device_read",
@@ -106,7 +106,7 @@ internal class LocalBrain(
             // 应用级替换：天气走固件 dashboard，音乐走系统 MediaSession（覆盖任意播放器）
             "weather_now", "weather_pin", "weather_push", "music_current", "music_control",
             // M3：自制工具生成链路（create 只读校验，install 落盘需确认）
-            "toolbox_create", "toolbox_install",
+            "toolbox_create", "toolbox_install", "toolbox_item_add",
         )
         // Tools that mutate device state: the user must allow each call (ToolConfirmGate).
         val MUTATING = setOf("todo_add", "schedule_add", "display_clear", "todo_local_add", "calendar_add", "weather_pin", "toolbox_install")
@@ -900,11 +900,17 @@ internal class LocalBrain(
         val moduleSchema = JSONObject().put("type", "object").put("description",
             "工具定义 JSON：schemaVersion=1, id(小写字母数字横线), name(≤12字), subtitle, accent∈{primary,dawn,mist,ok,warn,danger}, icon, version=1, " +
             "caps∈{list,checklist,timer,log,reminder,glass_display}, tools(仅白名单), screens(≤5屏, 每屏≤10 blocks), seedItems(可选初始条目)。" +
-            "block.type∈{text,card,list,checklist,stepper,timer,progress,image,button,kv,input}; action∈{open,timer.start,timer.stop,log}（平铺参数）。")
+            "block.type∈{text,card,list,checklist,stepper,timer,progress,image,button,kv,input,sets}; action∈{open,timer.start,timer.stop,log}（平铺参数）。" +
+            "sets 组别：{type:sets,target:selected.state.done,max:4,seconds:90}，max 1..12，seconds 可选，每组可打勾并单独计时。")
         add("toolbox_create", "校验一个自制工具草稿（只读不落盘）：把用户要的工具转成 module JSON 传进来，返回是否通过+预览摘要或结构化错误。失败就按错误修正后重试本工具。",
             JSONObject().put("module", moduleSchema), JSONArray().put("module"))
         add("toolbox_install", "把已通过的 toolbox_create 草稿落盘安装（会弹确认卡）。仅在 toolbox_create 返回 ok=true 后调用，原样传同一个 module JSON。",
             JSONObject().put("module", moduleSchema), JSONArray().put("module"))
+        add("toolbox_item_add", "给已装好的自制工具追加内容条目（不改结构、不升版本、不弹确认卡）。用户说“再加一个动作/再加一道菜/再加一个习惯”时用；items 里每项 {id,title,meta,tags}，id 用小写字母数字横线，title ≤40 字。",
+            JSONObject()
+                .put("toolId", JSONObject().put("type", "string").put("description", "要加内容的工具 id，如 fitness-basic"))
+                .put("items", JSONObject().put("type", "array").put("description", "条目数组：{id,title,meta,tags}")),
+            JSONArray().put("toolId").put("items"))
         return arr
     }
 }

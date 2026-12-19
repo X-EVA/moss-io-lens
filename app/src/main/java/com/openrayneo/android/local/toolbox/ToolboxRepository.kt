@@ -101,6 +101,11 @@ internal class ToolboxRepository(val root: File) {
         .put("schemaVersion", 1)
         .put("items", JSONArray(items.map { it.toJson() }))
 
+    /** 内容写通道回写：合并后的整表落盘（ToolboxGateway.addItem 用）。 */
+    fun writeItems(toolId: String, items: List<ItemDecl>) {
+        writeJson(File(toolDir(toolId), "items.json"), itemsJson(items))
+    }
+
     /**
      * 内容增量 merge（§4.3 / 数据层终稿）：
      * - 先查墓碑表，命中 id 直接跳过（防旧快照复活）。

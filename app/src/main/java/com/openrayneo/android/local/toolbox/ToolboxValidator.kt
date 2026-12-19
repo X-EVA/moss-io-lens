@@ -116,6 +116,12 @@ object ToolboxValidator {
                         if (b.timerId.isNullOrBlank()) errors += err("V5_PARAM_MISSING", "$path.timerId", "timer block 必须有 timerId", "缺失", "存在")
                         if (b.notifyOnComplete) errors += err("V5_NOTIFY_FORBIDDEN", "$path.notifyOnComplete", "一期 notifyOnComplete 恒 false", "true", "false")
                     }
+                    BlockType.SETS -> {
+                        if (b.target.isNullOrBlank()) errors += err("V5_PARAM_MISSING", "$path.target", "sets 必须有 target（记录哪一组的勾选）", "缺失", "存在")
+                        if ((b.max ?: 0) !in 1..12) errors += err("V5_SETS_RANGE", "$path.max", "sets 组数 1..12", b.max?.toString() ?: "缺失", "1..12")
+                        if ((b.label?.length ?: 0) > MAX_TITLE) errors += err("V4_TITLE_LONG", "$path.label", "sets 标题 ≤$MAX_TITLE 字", b.label?.length.toString(), MAX_TITLE.toString())
+                        b.seconds?.let { if (it !in 1..7200) errors += err("V5_TIMER_RANGE", "$path.seconds", "每组计时 1..7200 秒", it.toString(), "1..7200") }
+                    }
                     else -> Unit
                 }
                 // action 正向枚举 + 参数齐全（V5），不归一化。

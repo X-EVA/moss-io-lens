@@ -20,6 +20,13 @@ import java.io.File
  */
 internal object ToolboxGateway {
 
+    private val ID_RE = Regex("[a-z0-9][a-z0-9-]{0,31}")
+    private const val MAX_ITEMS = 500
+    private const val MAX_ITEM_TITLE = 40
+    private const val MAX_ITEM_META = 60
+    private const val MAX_TAGS = 8
+    private const val MAX_TAG_LEN = 24
+
     /** create：校验产出态，成功返回预览摘要 JSON，失败返回带 errors 的失败 JSON（供回喂）。 */
     fun create(raw: JSONObject): GatewayResult {
         // 顶层兜底：任何畸形 JSON 都必须返回结构化错误，绝不崩成 TOOL_ERROR 让模型反复重试无门。
@@ -55,6 +62,64 @@ internal object ToolboxGateway {
         return created.copy(
             preview = "已装好「${created.parsed.name}」：${created.parsed.screens.size} 屏、${created.parsed.seedItems.size} 条初始内容。可在助手页台前或「全部」里打开。",
             writeResult = r.writeResult,
+        )
+    }
+
+    /** 内容增量（M5）：给已装工具加条目，不改结构、不升版本、不重建 module。 */
+    fun addItem(raw: JSONObject, toolId: String, root: File): GatewayResult {
+        val repo = ToolboxRepository(root)
+        val module = repo.readModule(toolId)
+            ?: return GatewayResult(false, "找不到工具「$toolId」，先做一个再往里加内容。")
+        val arr = raw.optJSONArray("items") ?: JSONArray().apply { put(raw) }
+        if (arr.length() == 0) return GatewayResult(false, "没有要加的条目。")
+
+        val existing = repo.readItems(toolId)
+        val active = existing.count { it.deletedAt == null }
+        if (active + arr.length() > MAX_ITEMS) {
+            return GatewayResult(false, "「${module.name}」已有 $active 条，上限 $MAX_ITEMS 条，先删几条再加。")
+        }
+
+        val errors = mutableListOf<ValidationError>()
+        val incoming = mutableListOf<ItemDecl>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val path = "items[$i]"
+            val id = o.optString("id").trim()
+            val title = o.optString("title").trim()
+            val meta = o.optString("meta").trim()
+            val tags = o.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+
+            if (!id.matches(ID_RE)) errors += ValidationError("I1_ID_INVALID", "$path.id", "id 只允许小写字母/数字/横线，≤32 字符", id.take(40), "a-z0-9-")
+            if (title.isBlank()) errors += ValidationError("I2_TITLE_EMPTY", "$path.title", "条目标题不能为空", "", "1..40 字")
+            else if (title.length > MAX_ITEM_TITLE) errors += ValidationError("I2_TITLE_LONG", "$path.title", "条目标题 ≤$MAX_ITEM_TITLE 字", title.length.toString(), MAX_ITEM_TITLE.toString())
+            if (meta.length > MAX_ITEM_META) errors += ValidationError("I3_META_LONG", "$path.meta", "条目副标题 ≤$MAX_ITEM_META 字", meta.length.toString(), MAX_ITEM_META.toString())
+            if (tags.size > MAX_TAGS) errors += ValidationError("I4_TAGS_LIMIT", "$path.tags", "标签 ≤$MAX_TAGS 个", tags.size.toString(), MAX_TAGS.toString())
+            tags.firstOrNull { it.length > MAX_TAG_LEN }?.let {
+                errors += ValidationError("I4_TAG_LONG", "$path.tags", "单个标签 ≤$MAX_TAG_LEN 字", it.length.toString(), MAX_TAG_LEN.toString())
+            }
+            if (id.matches(ID_RE) && title.isNotBlank()) {
+                incoming += ItemDecl(id = id, title = title, meta = meta, tags = tags, updatedBy = "agent")
+            }
+        }
+        if (errors.isNotEmpty()) {
+            return GatewayResult(false, "有 ${errors.size} 条不合规，按 errors 修正后重试。", errors)
+        }
+
+        val merged = repo.mergeItems(existing, incoming, actor = "agent")
+        repo.writeItems(toolId, merged.items)
+        repo.appendRun(toolId, JSONObject()
+            .put("at", System.currentTimeMillis())
+            .put("action", "item_add")
+            .put("added", merged.result.added)
+            .put("updated", merged.result.updated)
+            .put("skipped", merged.result.skipped))
+        val total = merged.items.count { it.deletedAt == null }
+        return GatewayResult(
+            ok = true,
+            preview = "「${module.name}」加了 ${merged.result.added} 条、更新 ${merged.result.updated} 条" +
+                (if (merged.result.skipped > 0) "、跳过 ${merged.result.skipped} 条（用户已锁定）" else "") +
+                "；现在共 $total 条。",
+            writeResult = merged.result,
         )
     }
 

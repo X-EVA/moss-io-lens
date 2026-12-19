@@ -306,6 +306,62 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
 
                             BlockType.TIMER -> TimerBlockView(toolId, b, p)
 
+                            BlockType.SETS -> {
+                                val item = loaded.items.firstOrNull { it.id == selectedId }
+                                if (item == null) {
+                                    Text(
+                                        "先在列表里点一个动作，这里按组显示",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = p.inkFaint,
+                                        modifier = Modifier.padding(horizontal = 4.dp),
+                                    )
+                                } else {
+                                    val total = (b.max ?: 4).coerceIn(1, 12)
+                                    val secs = b.seconds
+                                    val done = (1..total).count { kv["${item.id}.set.$it"] == "1" }
+                                    SoftCard(padding = 6.dp) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(b.label ?: "组别", style = MaterialTheme.typography.titleMedium, color = p.ink, modifier = Modifier.weight(1f))
+                                            Text("$done / $total 组", style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                                        }
+                                        for (i in 1..total) {
+                                            val key = "${item.id}.set.$i"
+                                            val checked = kv[key] == "1"
+                                            Row(
+                                                Modifier.fillMaxWidth()
+                                                    .clickable { setValue(key, if (checked) "0" else "1") }
+                                                    .padding(end = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Checkbox(
+                                                    checked = checked,
+                                                    onCheckedChange = null,
+                                                    colors = CheckboxDefaults.colors(checkedColor = p.primary, uncheckedColor = p.inkFaint),
+                                                )
+                                                Text(
+                                                    "第 $i 组",
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    color = if (checked) p.inkFaint else p.ink,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                if (secs != null) {
+                                                    QuietPill("计时 ${formatClock(secs)}", onClick = {
+                                                        TimerService.start(toolId, "${b.id}-$i", secs, "第 $i 组")
+                                                            .onFailure { Toast.makeText(context, "计时没起来：${it.message}", Toast.LENGTH_SHORT).show() }
+                                                    })
+                                                }
+                                            }
+                                            if (i < total) {
+                                                Box(Modifier.fillMaxWidth().height(1.dp).background(p.hairline))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             BlockType.PROGRESS -> {
                                 val key = resolveTarget(b.target)
                                 val value = intOf(key)

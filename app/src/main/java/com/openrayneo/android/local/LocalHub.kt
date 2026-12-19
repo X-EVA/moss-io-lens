@@ -287,6 +287,12 @@ object LocalHub {
             val root = java.io.File(context.filesDir, "tools")
             com.openrayneo.android.local.toolbox.ToolboxGateway.install(raw, root).toJson()
         }
+        "toolbox_item_add" -> runCatching {
+            // 给已装工具追加条目：只动 items.json，不重建 module、不升版本。
+            val root = java.io.File(context.filesDir, "tools")
+            val toolId = args.optString("toolId").ifBlank { args.optString("tool_id") }
+            com.openrayneo.android.local.toolbox.ToolboxGateway.addItem(args, toolId, root).toJson()
+        }
 
         "reminder_scan" -> runCatching { ReminderDesk.scanAndPush(context) }
 

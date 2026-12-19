@@ -44,9 +44,9 @@ enum class Cap { LIST, CHECKLIST, TIMER, LOG, REMINDER, GLASS_DISPLAY;
     }
 }
 
-/** 组件类型（一期冻结 11 种，规划 §4.2）。 */
+/** 组件类型（一期 11 种 + M5 追加 sets 组别，共 12 种，规划 §4.2）。 */
 enum class BlockType {
-    TEXT, CARD, LIST, CHECKLIST, STEPPER, TIMER, PROGRESS, IMAGE, BUTTON, KV, INPUT;
+    TEXT, CARD, LIST, CHECKLIST, STEPPER, TIMER, PROGRESS, IMAGE, BUTTON, KV, INPUT, SETS;
 
     companion object {
         fun from(s: String): BlockType? = values().firstOrNull { it.name == s.uppercase() }
