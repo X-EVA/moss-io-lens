@@ -23,11 +23,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -101,6 +103,14 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
 
     val module = loaded.module
     val screens = module.screens
+
+    // 条目可被「用户手动编辑」与「Agent 追加」两条通道改动，所以不直接读 loaded.items，改成本地状态。
+    var items by remember(toolId) { mutableStateOf(loaded.items) }
+    fun reloadItems() {
+        items = ToolboxCatalog.load(context, toolId)?.items ?: emptyList()
+    }
+    var editing by remember(toolId) { mutableStateOf<ItemDecl?>(null) }
+    var adding by remember(toolId) { mutableStateOf(false) }
     var screenKey by remember(toolId) {
         mutableStateOf(if (screens.containsKey("home")) "home" else screens.keys.firstOrNull() ?: "")
     }
@@ -193,7 +203,7 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                     item("empty") {
                         SoftCard {
                             Text("这个工具还没有内容。", style = MaterialTheme.typography.titleMedium, color = p.ink)
-                            Text("回助手说一句「给它加一条」，内容会出现在这里。", style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(top = 4.dp))
+                            Text("点下面的「＋ 加一条」自己写，也可以回助手说一句让它加。", style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(top = 4.dp))
                         }
                     }
                 }
@@ -209,14 +219,14 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
 
                             BlockType.CARD -> SoftCard {
                                 Text(b.label ?: "卡片", style = MaterialTheme.typography.titleMedium, color = p.ink)
-                                val count = filtered(loaded.items, b.filter).size
+                                val count = filtered(items, b.filter).size
                                 if (count > 0) {
                                     Text("$count 条内容", style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(top = 2.dp))
                                 }
                             }
 
                             BlockType.LIST -> {
-                                val rows = filtered(loaded.items, b.filter)
+                                val rows = filtered(items, b.filter)
                                 SoftCard(padding = 6.dp) {
                                     if (rows.isEmpty()) {
                                         Text("还没有条目", style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(10.dp))
@@ -226,7 +236,7 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                                             Modifier.fillMaxWidth()
                                                 .clip(RoundedCornerShape(14.dp))
                                                 .clickable { selectedId = item.id; b.screen?.let { if (screens.containsKey(it)) screenKey = it } }
-                                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                                .padding(start = 10.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Column(Modifier.weight(1f)) {
@@ -235,6 +245,13 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                                                     Text(item.meta, style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
                                                 }
                                             }
+                                            // 手写条目的入口：点整行是「看细节」，点这里是「改/删」。
+                                            Box(
+                                                Modifier.size(36.dp).clip(CircleShape).clickable { editing = item },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("⋯", style = MaterialTheme.typography.titleMedium, color = p.inkFaint)
+                                            }
                                             Text("›", style = MaterialTheme.typography.titleMedium, color = p.inkFaint)
                                         }
                                         if (i < rows.lastIndex) {
@@ -242,10 +259,13 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                                         }
                                     }
                                 }
+                                if (b.source == null || b.source == "items") {
+                                    QuietPill("＋ 加一条", onClick = { adding = true }, modifier = Modifier.padding(start = 2.dp))
+                                }
                             }
 
                             BlockType.CHECKLIST -> {
-                                val rows = filtered(loaded.items, b.filter)
+                                val rows = filtered(items, b.filter)
                                 SoftCard(padding = 6.dp) {
                                     if (rows.isEmpty()) {
                                         Text("还没有条目", style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(10.dp))
@@ -307,7 +327,7 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                             BlockType.TIMER -> TimerBlockView(toolId, b, p)
 
                             BlockType.SETS -> {
-                                val item = loaded.items.firstOrNull { it.id == selectedId }
+                                val item = items.firstOrNull { it.id == selectedId }
                                 if (item == null) {
                                     Text(
                                         "先在列表里点一个动作，这里按组显示",
@@ -414,7 +434,7 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                             )
 
                             BlockType.KV -> {
-                                val item = loaded.items.firstOrNull { it.id == selectedId } ?: loaded.items.firstOrNull()
+                                val item = items.firstOrNull { it.id == selectedId } ?: items.firstOrNull()
                                 if (item == null) {
                                     Text("没有条目可显示", style = MaterialTheme.typography.bodySmall, color = p.inkFaint, modifier = Modifier.padding(horizontal = 4.dp))
                                 } else {
@@ -452,6 +472,93 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
             }
         }
     }
+
+    if (adding) {
+        ItemEditorDialog(
+            item = null,
+            onDismiss = { adding = false },
+            onSave = { title, meta ->
+                val ok = repo.saveUserItem(toolId, null, title, meta) != null
+                adding = false
+                if (ok) reloadItems() else Toast.makeText(context, "标题不能为空，且不超过 40 字", Toast.LENGTH_SHORT).show()
+            },
+            onDelete = null,
+        )
+    }
+
+    editing?.let { target ->
+        ItemEditorDialog(
+            item = target,
+            onDismiss = { editing = null },
+            onSave = { title, meta ->
+                val ok = repo.saveUserItem(toolId, target.id, title, meta) != null
+                editing = null
+                if (ok) reloadItems() else Toast.makeText(context, "标题不能为空，且不超过 40 字", Toast.LENGTH_SHORT).show()
+            },
+            onDelete = {
+                val ok = repo.deleteUserItem(toolId, target.id)
+                editing = null
+                reloadItems()
+                Toast.makeText(context, if (ok) "已删除" else "没找到这一条", Toast.LENGTH_SHORT).show()
+            },
+        )
+    }
+}
+
+/** 手动加/改一条：新增时只有标题必填，备注可空。保存后条目 locked=true，Agent 改不到。 */
+@Composable
+private fun ItemEditorDialog(
+    item: ItemDecl?,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    val p = LocalMonet.current
+    var title by remember(item?.id) { mutableStateOf(item?.title ?: "") }
+    var meta by remember(item?.id) { mutableStateOf(item?.meta ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.cardRaised,
+        titleContentColor = p.ink,
+        textContentColor = p.inkSoft,
+        title = { Text(if (item == null) "加一条" else "改这一条", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it.take(40) },
+                    label = { Text("动作 / 条目名") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = meta,
+                    onValueChange = { meta = it.take(60) },
+                    label = { Text("备注（可选，如 4 组 × 12 次 · 20kg）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (item != null) {
+                    Text(
+                        if (item.updatedBy == "user") "你手写的条目，Agent 不会改它" else "Agent 加的条目，改完就归你",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.inkFaint,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(title, meta) }, enabled = title.isNotBlank()) { Text("保存", color = p.primary) }
+        },
+        dismissButton = {
+            Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) { Text("删除", color = p.danger) }
+                }
+                TextButton(onClick = onDismiss) { Text("取消", color = p.inkSoft) }
+            }
+        },
+    )
 }
 
 @Composable

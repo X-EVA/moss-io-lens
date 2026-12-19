@@ -131,4 +131,76 @@ class ToolboxSetsAndItemAddTest {
         assertFalse(r.ok)
         assertTrue(r.preview.contains("找不到"))
     }
+
+    // ---- 用户手动编辑（M6 ②） ----
+
+    @Test
+    fun `手动加两条自动编号且写盘即锁`() {
+        val dir = tempDir()
+        val repo = ToolboxRepository(dir)
+        repo.install(moduleFor(), emptyList())
+
+        assertEquals("u-1", repo.saveUserItem("fitness-x", null, "硬拉", "4 组 × 8 次"))
+        assertEquals("u-2", repo.saveUserItem("fitness-x", null, "腿举", ""))
+
+        val items = repo.readItems("fitness-x")
+        assertEquals(2, items.size)
+        assertTrue(items.all { it.locked && it.updatedBy == "user" })
+        assertEquals("4 组 × 8 次", items.first().meta)
+    }
+
+    @Test
+    fun `手动改条目保留结构且版本自增`() {
+        val dir = tempDir()
+        val repo = ToolboxRepository(dir)
+        repo.install(moduleFor(), emptyList<ItemDecl>())
+        val id = repo.saveUserItem("fitness-x", null, "硬拉", "")!!
+
+        repo.saveUserItem("fitness-x", id, "硬拉（宽握）", "4 × 8")
+
+        val item = repo.readItems("fitness-x").single()
+        assertEquals("硬拉（宽握）", item.title)
+        assertEquals(2, item.rev)
+        assertTrue(item.locked)
+    }
+
+    @Test
+    fun `Agent 改不动用户手写的条目`() {
+        val dir = tempDir()
+        val repo = ToolboxRepository(dir)
+        repo.install(moduleFor(), emptyList())
+        val id = repo.saveUserItem("fitness-x", null, "硬拉", "")!!
+
+        val r = ToolboxGateway.addItem(JSONObject().put("items", JSONArray()
+            .put(JSONObject().put("id", id).put("title", "Agent 想改名"))), "fitness-x", dir)
+
+        assertTrue(r.ok) // 不算失败，只跳过
+        assertEquals("硬拉", repo.readItems("fitness-x").single().title)
+    }
+
+    @Test
+    fun `手动删除写墓碑且 Agent 不能复活`() {
+        val dir = tempDir()
+        val repo = ToolboxRepository(dir)
+        repo.install(moduleFor(), emptyList())
+        val id = repo.saveUserItem("fitness-x", null, "硬拉", "")!!
+
+        assertTrue(repo.deleteUserItem("fitness-x", id))
+        assertNotNull(repo.readItems("fitness-x").single().deletedAt)
+
+        ToolboxGateway.addItem(JSONObject().put("items", JSONArray()
+            .put(JSONObject().put("id", id).put("title", "复活试试"))), "fitness-x", dir)
+        val after = repo.readItems("fitness-x").single()
+        assertNotNull(after.deletedAt)
+        assertEquals("", after.title)
+    }
+
+    @Test
+    fun `空标题不写盘`() {
+        val dir = tempDir()
+        val repo = ToolboxRepository(dir)
+        repo.install(moduleFor(), emptyList())
+        assertNull(repo.saveUserItem("fitness-x", null, "   ", "x"))
+        assertEquals(0, repo.readItems("fitness-x").size)
+    }
 }

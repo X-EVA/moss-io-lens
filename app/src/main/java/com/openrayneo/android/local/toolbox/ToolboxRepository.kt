@@ -20,6 +20,11 @@ import java.security.MessageDigest
 internal class ToolboxRepository(val root: File) {
     init { root.mkdirs() }
 
+    private companion object {
+        const val TITLE_MAX = 40   // 与 ToolboxGateway.MAX_ITEM_TITLE 同口径
+        const val META_MAX = 60
+    }
+
     private fun toolDir(id: String): File = File(root, safeId(id)).also { it.mkdirs() }
     private fun safeId(id: String): String {
         require(id.matches(Regex("[a-z0-9][a-z0-9_-]{0,63}"))) { "INVALID_TOOL_ID" }
@@ -144,7 +149,40 @@ internal class ToolboxRepository(val root: File) {
         return MergeResult(physical, WriteResult(added, updated, skipped, conflict))
     }
 
-    /** 墓碑：只留 {id,deletedAt,deletedBy,rev}，剥离全部内容字段。 */
+    /** 用户删除：写墓碑（Agent 不会复活）。 */
+    fun deleteUserItem(toolId: String, itemId: String): Boolean = tombstone(toolId, itemId, "user")
+
+    /**
+     * 用户手动编辑（M6 ②）：新增或改名/改备注，写盘即 `locked=true`、`updatedBy=user`。
+     * 与 Agent 的 toolbox_item_add 共用 items.json 与 merge 语义，但用户写入不受 merge 拦截——
+     * 这是「准确性」与「自主使用」两条通道并存的关键：Agent 不能改用户手写的条目。
+     */
+    fun saveUserItem(toolId: String, itemId: String?, title: String, meta: String): String? {
+        val t = title.trim()
+        if (t.isEmpty() || t.length > TITLE_MAX) return null
+        val items = readItems(toolId).toMutableList()
+        val id = itemId ?: newItemId(items.map { it.id }.toSet())
+        val idx = items.indexOfFirst { it.id == id && it.deletedAt == null }
+        val m = meta.trim().take(META_MAX)
+        if (idx >= 0) {
+            val old = items[idx]
+            items[idx] = old.copy(
+                title = t, meta = m, locked = true, updatedBy = "user",
+                rev = old.rev + 1, baseRev = null,
+            )
+        } else {
+            items.add(ItemDecl(id = id, title = t, meta = m, locked = true, updatedBy = "user", rev = 1))
+        }
+        writeItems(toolId, items)
+        return id
+    }
+
+    /** 用户新增条目的 id：u-1、u-2…，不与已有 id（含墓碑）冲突。 */
+    private fun newItemId(taken: Set<String>): String {
+        var n = 1
+        while ("u-$n" in taken) n++
+        return "u-$n"
+    }
     fun tombstone(toolId: String, itemId: String, actor: String): Boolean {
         val items = readItems(toolId).toMutableList()
         val idx = items.indexOfFirst { it.id == itemId && it.deletedAt == null }
