@@ -17,6 +17,40 @@
 - **固件**：官方 OTA（0x09）、版本查询、包体预检；设置 → 固件升级里可选包、预检、直接推给眼镜（页首就是风险声明，推送前必须勾选确认）。Moss 自建扩展用 0xF0 自定义握手查询固件版本与能力位。
 - **对外接口**：本机 MCP 端点（`127.0.0.1:3090/mcp`）暴露 32 个工具，外部 Agent 读一份文档即可操作眼镜。
 - **自带模型**：任何 OpenAI 兼容的 `base_url + model + key` 都能填进来，支持备用链；Key 用 Android Keystore 加密保存在本机。
+- **记忆**：说一句「记住…」就存进长期记忆；每轮对话按小时归档，随时回看。
+- **界面**：莫奈柔光一套令牌，浅色/深色双主题；四个 Tab（助手 / 眼镜 / 记忆 / 设置），二级页共用同一个顶栏。
+
+## 界面
+
+截图全部来自 `lens34` 模拟器（Android 14），**没有连接真机**——所以图里「未连接」「待真机」的标注是真实状态，不是文档偷懒。
+
+| 眼镜页（浅色） | 眼镜页（深色） |
+|---|---|
+| ![眼镜页浅色](docs/screens/glasses-light.png) | ![眼镜页深色](docs/screens/glasses-dark.png) |
+
+眼镜页自上而下只回答两个问题：「连上了吗」和「把它调一下」。亮度滑块松手才下发（300ms 合并），画面高度/距离写入后由眼镜回读确认。
+
+| 模块宫格（浅色） | 模块宫格（深色） |
+|---|---|
+| ![宫格浅色](docs/screens/grid-light.png) | ![宫格深色](docs/screens/grid-dark.png) |
+
+宫格固定八项：导航 / 全天智记 / AI笔记 / 录音 / 实时翻译 / 天气 / 通知 / 音乐。**提词器不在其中**（见风险声明），日程与邮件归「更多模块」。已接通的四项点一下走真实工具，结果翻成一句人话；没接通的标「待接」，不摆假按钮。
+
+| 助手页 | 记忆页 |
+|---|---|
+| ![助手页](docs/screens/assistant.png) | ![记忆页](docs/screens/memory-light.png) |
+
+| 设置页（浅色） | 设置页（深色） |
+|---|---|
+| ![设置页浅色](docs/screens/settings-light.png) | ![设置页深色](docs/screens/settings-dark.png) |
+
+设置页里的 MCP Token 默认只显示末四位，完整串走「复制 URL + Token」。
+
+| 眼镜设置 | 固件升级（浅色 / 深色） |
+|---|---|
+| ![眼镜设置](docs/screens/device-settings.png) | ![固件升级浅色](docs/screens/firmware-light.png) ![固件升级深色](docs/screens/firmware-dark.png) |
+
+固件页第一屏就是完整风险声明，不折叠、不用滚动；未勾选或眼镜未连接时「确认推送」不可用。
 
 ## 装好之后要自己做的三件事
 
@@ -60,7 +94,16 @@ app/src/main/java/com/openrayneo/android/
   GlassesArtwork.kt         产品展示（单张静态图，无实时渲染）
   VoiceModelStore.kt        语音模型的按需下载、删除与路径解析
   newui/                    Moss 视觉层
-docs/                        接入文档、API 说明、工具清单、协议摘要
+    theme/                  莫奈令牌（浅/深两套）与主题包装
+    kit/                    基础组件：柔光底、卡片、状态胶囊、二级页顶栏
+    shell/                  四个 Tab 的壳（浮动 dock / 宽屏左侧栏）
+    pages/                  助手 / 眼镜 / 记忆 / 设置四个一级页
+    DeviceSettingsScreen.kt 眼镜设置（0x0F）
+    FirmwareScreen.kt       固件升级（0x09，含风险门禁）
+    CapabilityScreen.kt     功能全景（工具清单与真实调用）
+    TalkSheet.kt            底部麦克风浮层（回答输出完 20 秒自动收起）
+docs/                        接入文档、API 说明、工具清单、协议摘要、界面截图
+docs/screens/                界面截图（模拟器，未连接真机）
 ```
 
 ## 文档
