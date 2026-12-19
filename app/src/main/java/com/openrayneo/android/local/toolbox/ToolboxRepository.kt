@@ -157,21 +157,22 @@ internal class ToolboxRepository(val root: File) {
      * 与 Agent 的 toolbox_item_add 共用 items.json 与 merge 语义，但用户写入不受 merge 拦截——
      * 这是「准确性」与「自主使用」两条通道并存的关键：Agent 不能改用户手写的条目。
      */
-    fun saveUserItem(toolId: String, itemId: String?, title: String, meta: String): String? {
+    fun saveUserItem(toolId: String, itemId: String?, title: String, meta: String, tags: List<String> = emptyList()): String? {
         val t = title.trim()
         if (t.isEmpty() || t.length > TITLE_MAX) return null
         val items = readItems(toolId).toMutableList()
         val id = itemId ?: newItemId(items.map { it.id }.toSet())
         val idx = items.indexOfFirst { it.id == id && it.deletedAt == null }
         val m = meta.trim().take(META_MAX)
+        val extraTags = tags.map { it.trim() }.filter { it.isNotEmpty() && it.length <= 24 }.take(8)
         if (idx >= 0) {
             val old = items[idx]
             items[idx] = old.copy(
-                title = t, meta = m, locked = true, updatedBy = "user",
-                rev = old.rev + 1, baseRev = null,
+                title = t, meta = m, tags = (old.tags + extraTags).distinct().take(8),
+                locked = true, updatedBy = "user", rev = old.rev + 1, baseRev = null,
             )
         } else {
-            items.add(ItemDecl(id = id, title = t, meta = m, locked = true, updatedBy = "user", rev = 1))
+            items.add(ItemDecl(id = id, title = t, meta = m, tags = extraTags.distinct(), locked = true, updatedBy = "user", rev = 1))
         }
         writeItems(toolId, items)
         return id

@@ -203,4 +203,39 @@ class ToolboxSetsAndItemAddTest {
         assertNull(repo.saveUserItem("fitness-x", null, "   ", "x"))
         assertEquals(0, repo.readItems("fitness-x").size)
     }
+
+    // ---- filter → tags（M6 ③） ----
+
+    @Test
+    fun `filter 反解成标签，负向条件不参与`() {
+        assertEquals(emptyList<String>(), tagsFromFilter(null))
+        assertEquals(listOf("day=tue"), tagsFromFilter("day=tue"))
+        assertEquals(listOf("day=tue", "week=1"), tagsFromFilter(" day = tue , week=1 "))
+        assertEquals(listOf("legs"), tagsFromFilter("legs"))
+        assertEquals(listOf("week=1"), tagsFromFilter("day!=mon,week=1"))
+    }
+
+    @Test
+    fun `从筛选列表新增的条目会带上对应标签`() {
+        val dir = tempDir()
+        val repo = ToolboxRepository(dir)
+        repo.install(moduleFor(), emptyList())
+
+        val tags = tagsFromFilter("day=tue")
+        repo.saveUserItem("fitness-x", null, "硬拉", "", tags)
+
+        assertEquals(listOf("day=tue"), repo.readItems("fitness-x").single().tags)
+    }
+
+    @Test
+    fun `改名不会丢掉原有标签`() {
+        val dir = tempDir()
+        val repo = ToolboxRepository(dir)
+        repo.install(moduleFor(), listOf(ItemDecl(id = "row", title = "划船", tags = listOf("day=tue"))))
+
+        repo.saveUserItem("fitness-x", "row", "坐姿划船", "", tagsFromFilter("week=1"))
+
+        val tags = repo.readItems("fitness-x").single().tags
+        assertTrue(tags.containsAll(listOf("day=tue", "week=1")))
+    }
 }

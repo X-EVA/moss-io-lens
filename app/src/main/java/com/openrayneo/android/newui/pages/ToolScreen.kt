@@ -53,6 +53,7 @@ import com.openrayneo.android.local.toolbox.ItemDecl
 import com.openrayneo.android.local.toolbox.ToolPrefs
 import com.openrayneo.android.local.toolbox.ToolboxCatalog
 import com.openrayneo.android.local.toolbox.ToolboxRepository
+import com.openrayneo.android.local.toolbox.tagsFromFilter
 import com.openrayneo.android.newui.kit.GlowBackdrop
 import com.openrayneo.android.newui.kit.InfoRow
 import com.openrayneo.android.newui.kit.PillTone
@@ -110,7 +111,8 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
         items = ToolboxCatalog.load(context, toolId)?.items ?: emptyList()
     }
     var editing by remember(toolId) { mutableStateOf<ItemDecl?>(null) }
-    var adding by remember(toolId) { mutableStateOf(false) }
+    // 非 null 表示正在新增；值是触发它的列表 block 的 filter，用来把标签一起带上。
+    var adding by remember(toolId) { mutableStateOf<String?>(null) }
     var screenKey by remember(toolId) {
         mutableStateOf(if (screens.containsKey("home")) "home" else screens.keys.firstOrNull() ?: "")
     }
@@ -260,7 +262,7 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                                     }
                                 }
                                 if (b.source == null || b.source == "items") {
-                                    QuietPill("＋ 加一条", onClick = { adding = true }, modifier = Modifier.padding(start = 2.dp))
+                                    QuietPill("＋ 加一条", onClick = { adding = b.filter ?: "" }, modifier = Modifier.padding(start = 2.dp))
                                 }
                             }
 
@@ -473,13 +475,15 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
         }
     }
 
-    if (adding) {
+    adding?.let { filter ->
+        val tagsHint = tagsFromFilter(filter)
         ItemEditorDialog(
             item = null,
-            onDismiss = { adding = false },
+            tagsHint = tagsHint,
+            onDismiss = { adding = null },
             onSave = { title, meta ->
-                val ok = repo.saveUserItem(toolId, null, title, meta) != null
-                adding = false
+                val ok = repo.saveUserItem(toolId, null, title, meta, tagsHint) != null
+                adding = null
                 if (ok) reloadItems() else Toast.makeText(context, "标题不能为空，且不超过 40 字", Toast.LENGTH_SHORT).show()
             },
             onDelete = null,
@@ -489,6 +493,7 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
     editing?.let { target ->
         ItemEditorDialog(
             item = target,
+            tagsHint = emptyList(),
             onDismiss = { editing = null },
             onSave = { title, meta ->
                 val ok = repo.saveUserItem(toolId, target.id, title, meta) != null
@@ -509,6 +514,7 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
 @Composable
 private fun ItemEditorDialog(
     item: ItemDecl?,
+    tagsHint: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (String, String) -> Unit,
     onDelete: (() -> Unit)?,
@@ -538,6 +544,13 @@ private fun ItemEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (item == null && tagsHint.isNotEmpty()) {
+                    Text(
+                        "会带上标签：${tagsHint.joinToString("、")}（这样它能出现在当前列表里）",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = p.inkFaint,
+                    )
+                }
                 if (item != null) {
                     Text(
                         if (item.updatedBy == "user") "你手写的条目，Agent 不会改它" else "Agent 加的条目，改完就归你",

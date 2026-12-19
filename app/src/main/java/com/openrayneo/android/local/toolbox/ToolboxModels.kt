@@ -112,6 +112,30 @@ data class BlockDecl(
     }
 }
 
+/**
+ * 把列表 block 的 filter 反解成条目 tags（M6 ③）。
+ *
+ * filter 语法：逗号分隔的若干个条件，`k=v` 表示「标签里必须有 k=v」，`k!=v` 表示「不能有」，裸词按整标签匹配。
+ * 用户从某个筛选列表里「＋ 加一条」时，把这些正向条件写进新条目的 tags，否则新条目会立刻从该列表里消失。
+ * 负向条件（!=）不参与——它是排除项，写进去等于自相矛盾。
+ */
+internal fun tagsFromFilter(filter: String?): List<String> {
+    if (filter.isNullOrBlank()) return emptyList()
+    return filter.split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.contains("!=") }
+        .map { cond ->
+            if (cond.contains("=")) {
+                val pair = cond.split("=", limit = 2)
+                "${pair[0].trim()}=${pair[1].trim()}"
+            } else {
+                cond
+            }
+        }
+        .filter { it.length <= 24 && it != "=" }
+        .distinct()
+}
+
 /** 屏幕声明（含 glass 屏，规划 §4.1/§7.4）。 */
 data class ScreenDecl(
     val title: String,
