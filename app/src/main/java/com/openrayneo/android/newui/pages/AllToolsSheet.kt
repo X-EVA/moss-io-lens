@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddToHomeScreen
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.PushPin
@@ -58,6 +59,7 @@ internal fun AllToolsSheet(
     onTogglePin: (String) -> Unit,
     onToggleDisable: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onAddToHome: (ToolTileData) -> Unit,
     onManage: () -> Unit,
 ) {
     val p = LocalMonet.current
@@ -84,12 +86,12 @@ internal fun AllToolsSheet(
             if (pinned.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Text("常用（已置顶 ${pinned.size}）", style = MaterialTheme.typography.labelMedium, color = p.primary)
-                ToolRows(pinned, prefs, p, onOpenTool, onTogglePin, onToggleDisable, onRemove)
+                ToolRows(pinned, prefs, p, onOpenTool, onTogglePin, onToggleDisable, onRemove, onAddToHome)
             }
             if (others.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Text("其他（${others.size}）", style = MaterialTheme.typography.labelMedium, color = p.inkSoft)
-                ToolRows(others, prefs, p, onOpenTool, onTogglePin, onToggleDisable, onRemove)
+                ToolRows(others, prefs, p, onOpenTool, onTogglePin, onToggleDisable, onRemove, onAddToHome)
             }
 
             Spacer(Modifier.height(14.dp))
@@ -139,6 +141,7 @@ private fun ToolRows(
     onPin: (String) -> Unit,
     onDisable: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onAddToHome: (ToolTileData) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.forEach { tool ->
@@ -161,6 +164,8 @@ private fun ToolRows(
                         Text(status, style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Outlined.AddToHomeScreen, "钉桌面", tint = p.dawn,
+                            modifier = Modifier.size(20.dp).clickable { onAddToHome(tool) })
                         Icon(Icons.Outlined.PushPin, "置顶", tint = if (pref?.pinnedInAssistant == true) p.primary else p.inkFaint,
                             modifier = Modifier.size(20.dp).clickable { onPin(tool.id) })
                         Icon(Icons.Outlined.Block, if (pref?.disabled == true) "启用" else "停用", tint = p.inkFaint,

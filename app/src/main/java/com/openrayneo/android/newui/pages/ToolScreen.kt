@@ -199,7 +199,9 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                         QuietPill("钉桌面", onClick = {
                             if (!ToolShortcuts.isSupported(context)) {
                                 Toast.makeText(context, "这个桌面不支持快捷方式", Toast.LENGTH_SHORT).show()
-                            } else if (ToolShortcuts.pin(context, module.id, module.name)) {
+                            } else if (ToolShortcuts.isPinned(context, module.id)) {
+                                Toast.makeText(context, "已经在桌面上了，要换图标先删桌面上那个", Toast.LENGTH_SHORT).show()
+                            } else if (ToolShortcuts.pin(context, module.id, module.name, ToolboxCatalog.glyphOf(module))) {
                                 Toast.makeText(context, "已发起，去桌面点「添加」", Toast.LENGTH_SHORT).show()
                             } else {
                                 Toast.makeText(context, "钉不上去，可能被系统限制了", Toast.LENGTH_SHORT).show()

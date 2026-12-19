@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.openrayneo.android.newui.pages
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.openrayneo.android.AppModel
 import com.openrayneo.android.AnswerSource
+import com.openrayneo.android.local.toolbox.ToolShortcuts
 import com.openrayneo.android.newui.kit.QuietPill
 import com.openrayneo.android.newui.kit.SoftCard
 import com.openrayneo.android.newui.theme.LocalMonet
@@ -184,6 +186,17 @@ internal fun MonetAssistantPage(
                     prefs.setDisabled(id, !cur); refreshPrefs()
                 },
                 onRemove = { id -> prefs.setRemoved(id, true); refreshPrefs() },
+                onAddToHome = { tool ->
+                    if (!ToolShortcuts.isSupported(context)) {
+                        Toast.makeText(context, "这个桌面不支持快捷方式", Toast.LENGTH_SHORT).show()
+                    } else if (ToolShortcuts.isPinned(context, tool.id)) {
+                        Toast.makeText(context, "已经在桌面上了，要换图标先删桌面上那个", Toast.LENGTH_SHORT).show()
+                    } else if (ToolShortcuts.pin(context, tool.id, tool.name, tool.glyph)) {
+                        Toast.makeText(context, "已发起，去桌面点「添加」", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "钉不上去，可能被系统限制了", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onManage = { showAllTools = false; onOpenModules() }, // 二级管理页复用模块页入口，避免范围膨胀
             )
         }
