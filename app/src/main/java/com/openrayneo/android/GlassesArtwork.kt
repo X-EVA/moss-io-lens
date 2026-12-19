@@ -47,14 +47,23 @@ internal fun GlassesArtwork(
  * as a deliberate photo tile instead of a misplaced asset.
  */
 @Composable
-internal fun ProductShot(modifier: Modifier = Modifier, tileHeight: Dp = 158.dp) {
+internal fun ProductShot(
+    modifier: Modifier = Modifier,
+    tileHeight: Dp = 158.dp,
+    // The shot is on a white studio sweep. Behind it sits a tile that has to belong to the page it
+    // is on: a cool grey tile under a warm palette reads as a pasted screenshot.
+    tileColor: Color = Color(0xFFEFF2F6),
+    // The shot is a studio sweep: pure white is correct on paper, and a searchlight in a dark room.
+    // The caller passes a dim veil there instead of the app shipping two different photos.
+    overlay: Color? = null,
+) {
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(
             Modifier
                 .fillMaxWidth(0.96f)
                 .height(tileHeight)
                 .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFFEFF2F6)),
+                .background(tileColor),
             contentAlignment = Alignment.Center,
         ) {
             Image(
@@ -63,6 +72,9 @@ internal fun ProductShot(modifier: Modifier = Modifier, tileHeight: Dp = 158.dp)
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
+            if (overlay != null) {
+                Box(Modifier.fillMaxSize().background(overlay))
+            }
         }
     }
 }

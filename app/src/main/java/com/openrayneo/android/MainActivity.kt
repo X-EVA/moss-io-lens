@@ -92,18 +92,26 @@ internal class MainActivity : ComponentActivity() {
                 ?: AnswerSource.MOBILE_AGENT
         enableEdgeToEdge()
         setContent {
-            com.openrayneo.android.newui.LensTheme {
+            com.openrayneo.android.newui.theme.MonetTheme(appearance = model.appearance) {
                 // Hold the launch screen just long enough to be read, then fade to the real UI.
                 var showLaunch by remember { mutableStateOf(true) }
+                var showModules by remember { mutableStateOf(false) }
+                var showDeviceSettings by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     delay(820)
                     showLaunch = false
                 }
                 Box(Modifier.fillMaxSize()) {
-                com.openrayneo.android.newui.LensApp(
-                    assistant = { onOpenMemory -> com.openrayneo.android.newui.AssistantScreen(model, onOpenMemory) },
+                if (showModules) {
+                    // 模块页仍是一屏完整列表：宫格只放高频的四格，长尾全在这里。
+                    com.openrayneo.android.newui.ModulesScreen(model) { showModules = false }
+                } else if (showDeviceSettings) {
+                    com.openrayneo.android.newui.DeviceSettingsScreen(model) { showDeviceSettings = false }
+                } else {
+                com.openrayneo.android.newui.shell.MonetApp(
+                    assistant = { com.openrayneo.android.newui.AssistantScreen(model) {} },
                     glasses = {
-                        com.openrayneo.android.newui.GlassesScreen(
+                        com.openrayneo.android.newui.pages.MonetGlassesPage(
                             model,
                             onConnect = {
                                 if (model.bluetoothAllowed) model.scan()
@@ -123,15 +131,19 @@ internal class MainActivity : ComponentActivity() {
                                     else model.service().startMirror()
                                 }
                             },
+                            onOpenDeviceSettings = { showDeviceSettings = true },
+                            onOpenModules = { showModules = true },
+                            devices = model.state.devices,
+                            onPickDevice = { device, bleOnly -> model.attempt { model.service().connect(device, bleOnly) } },
                         )
                     },
-                    modules = { onOpenMemory -> com.openrayneo.android.newui.ModulesScreen(model, onOpenMemory) },
-                    memory = { onBack -> com.openrayneo.android.newui.MemoryScreen(model, onBack) },
+                    memory = { com.openrayneo.android.newui.MemoryScreen(model, null) },
                     settings = { com.openrayneo.android.newui.SettingsScreen(model) },
                     talkOverlay = { onClose ->
                         com.openrayneo.android.newui.TalkSheet(model, onClose)
                     },
                 )
+                }
                 AnimatedVisibility(
                     visible = showLaunch,
                     enter = EnterTransition.None,

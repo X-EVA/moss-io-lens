@@ -38,3 +38,6 @@ docs/_tools*.json
 # 本地截图
 fw_*.png
 ui*.xml
+
+# local UI screenshots (kept in the workspace, not the repo)
+build_shots/
