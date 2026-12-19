@@ -141,6 +141,14 @@ m.call("firmware_push", path="...")        # 十几分钟、不可中断，先�
 m.call("firmware_status")
 ```
 
+**唤起用户的自制工具（深链，不走 MCP）**
+
+```bash
+adb shell am start -a android.intent.action.VIEW -d "moss://tool/agent-demo"
+```
+
+工具由 App 内 Agent 创建（`toolbox_create` / `toolbox_install` / `toolbox_item_add`），**这三个工具不在 MCP 端点里**：外部 Agent 能读状态、能推显示，但不能替用户建工具、也不能改工具内容。要唤起已装的工具，只能发这条深链；工具 id 不对会落回助手页，不会报错。schema 见 [TOOLBOX.md](TOOLBOX.md)。
+
 ## 5. 约束与坑
 
 - **只监听回环**：不经 `adb forward` 或本机进程访问不到；不要尝试改成对外监听。
@@ -149,6 +157,7 @@ m.call("firmware_status")
 - **固件工具不可逆**：`firmware_push` 中途断电可能让眼镜停在传输页，需要重进升级模式恢复。没有用户明确同意不要调用。
 - **不要读 Key**：模型 API Key 不通过 MCP 暴露，也没有对应工具。
 - **返回是字符串**：`tools/call` 的 `text` 是 JSON 字符串，直接当对象用会报错。
+- **自制工具不在 MCP 里**：`toolbox_*` 是本机 App 内 Agent 的私有工具，`tools/list` 不会出现。别去猜参数，也别试图通过 MCP 建工具——只发 `moss://tool/<id>` 深链。
 
 ## 6. 工具全表
 

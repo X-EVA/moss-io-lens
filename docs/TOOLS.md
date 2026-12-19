@@ -41,6 +41,8 @@
 
 带星号的参数为必填。返回值统一是字符串形式的结果，常见形态见 [AGENT-INTEGRATION.md](AGENT-INTEGRATION.md)。
 
+> 自制工具的 `toolbox_create` / `toolbox_install` / `toolbox_item_add` **不在**这张表里：它们只属于 App 内 Agent，不通过 MCP 暴露。外部 Agent 想唤起已装的工具，用深链 `moss://tool/<id>`，见 [TOOLBOX.md](TOOLBOX.md)。
+
 ## 条件速查
 
 - 需要连接（FULL）：display_line、display_status、weather_pin、weather_push、firmware_push、firmware_status、firmware_version、firmware_cancel、moss_firmware

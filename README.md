@@ -8,6 +8,34 @@
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：本项目不提供固件镜像、固件部分未上真机、刷机可能变砖且掉保修、录音转写需自行合规。
 
+## 下载安装（免打包）
+
+不想装 Android SDK 和 Gradle 的，直接取预编译包：
+
+**https://github.com/X-EVA/moss-io-lens/releases/latest**
+
+| 项 | 值 |
+| --- | --- |
+| 文件 | `moss-1.4.1-moss.apk`（约 94 MB） |
+| 版本 | `1.4.1-moss`（versionCode 42） |
+| 包名 | `com.openrayneo.android.lens`（可与上游探针包 `.probe` 共存） |
+| 最低系统 | Android 12（compileSdk 36） |
+| 架构 | arm64-v8a |
+| SHA-256 | `a9dc55ebd80faabf3e9cb98ce0c398fa80b64cfb4077b8d567a937f2b22329f8` |
+
+```bash
+# 校验
+sha256sum moss-1.4.1-moss.apk
+# 安装（手机开 USB 调试）
+adb install -r moss-1.4.1-moss.apk
+```
+
+三点必须说清楚：
+
+1. **这是 debug 签名包**。可以直接装、可以直接用，但**不能覆盖安装官方原版 App**（签名不同），也不能用于上架。自己出正式包请按下面的「构建」自签名。
+2. **93 MB 里有 84 MB 是调试版未压缩的 dex 与 arm64 原生库**（onnxruntime + sherpa-onnx）。自己开 R8 编译能小很多，这里优先保证「下载就能装、装了就能跑」。
+3. **APK 里没有任何 API Key、Token 或语音大模型**。模型 Key 要你在 App 里自己填，识别/说话人/分段三个模型要自己下（见「装好之后要自己做的三件事」）。
+
 ## 能做什么
 
 - **镜屏字幕**：语音识别结果按增量后缀推送到镜片，避免重复叠字；540×220 页面常驻刷新。
@@ -17,6 +45,7 @@
 - **固件**：官方 OTA（0x09）、版本查询、包体预检；设置 → 固件升级里可选包、预检、直接推给眼镜（页首就是风险声明，推送前必须勾选确认）。Moss 自建扩展用 0xF0 自定义握手查询固件版本与能力位。
 - **对外接口**：本机 MCP 端点（`127.0.0.1:3090/mcp`）暴露 32 个工具，外部 Agent 读一份文档即可操作眼镜。
 - **自带模型**：任何 OpenAI 兼容的 `base_url + model + key` 都能填进来，支持备用链；Key 用 Android Keystore 加密保存在本机。
+- **自制工具**：一句话做一个自己的小应用（计时、打卡、清单、训练计划…）。工具是声明式 JSON，原生渲染，不执行第三方代码；可手动加条目、可钉到手机桌面、可被 `moss://tool/<id>` 唤起。见 [docs/TOOLBOX.md](docs/TOOLBOX.md)。
 - **记忆**：说一句「记住…」就存进长期记忆；每轮对话按小时归档，随时回看。
 - **界面**：莫奈柔光一套令牌，浅色/深色双主题；四个 Tab（助手 / 眼镜 / 记忆 / 设置），二级页共用同一个顶栏。
 
@@ -51,6 +80,26 @@
 | ![眼镜设置](docs/screens/device-settings.png) | ![固件升级浅色](docs/screens/firmware-light.png) ![固件升级深色](docs/screens/firmware-dark.png) |
 
 固件页第一屏就是完整风险声明，不折叠、不用滚动；未勾选或眼镜未连接时「确认推送」不可用。
+
+## 自制工具（Toolbox）
+
+说一句「帮我做个训练计划，每个动作 4 组，组间 90 秒计时」，App 内 Agent 会产出一份声明式 JSON（`module.json`），校验通过后落盘安装，然后由原生 Compose 渲染器画成页面。工具是**数据不是代码**：装上的工具能勾选、能计时、能加条目，但不会执行任何外部代码，也不联网。
+
+| 组别 + 条目标签 | 从列表直接加一条 |
+|---|---|
+| ![组别](docs/screens/toolbox-sets.png) | ![加一条](docs/screens/toolbox-add.png) |
+
+| 全部工具面板（每行可钉桌面） | 钉到桌面（每个工具一种字形） |
+|---|---|
+| ![面板](docs/screens/toolbox-sheet.png) | ![字形](docs/screens/toolbox-icon.png) |
+
+要点：
+
+- **12 种 block / 6 种 cap / 4 种 action**，从纯文本到「N 组打勾 + 每组计时」都有原生实现；schema 版本 `1`。
+- **两条写通道**：Agent 用 `toolbox_item_add` 加内容（不锁、不弹确认卡）；用户手动加的条目 `locked=true`，Agent 的合并会跳过，改不回来。
+- **筛选自动打标签**：列表带 `filter: day=tue` 时，从该列表新增的条目会自动带上 `day=tue`，加完就在当前列表里。
+- **装到桌面**：工具页或工具面板一键钉桌面，图标按工具字形现画；深链 `moss://tool/<id>` 冷启动直达。
+- 完整 schema、条目上限、错误码、已知边界都写在 [docs/TOOLBOX.md](docs/TOOLBOX.md)。
 
 ## 装好之后要自己做的三件事
 
@@ -93,6 +142,7 @@ app/src/main/java/com/openrayneo/android/
   McpServer.kt              本机 MCP（JSON-RPC over HTTP，Bearer 鉴权）
   GlassesArtwork.kt         产品展示（单张静态图，无实时渲染）
   VoiceModelStore.kt        语音模型的按需下载、删除与路径解析
+  local/toolbox/            自制工具引擎：schema 校验、落盘、增量合并、深链与桌面快捷方式
   newui/                    Moss 视觉层
     theme/                  莫奈令牌（浅/深两套）与主题包装
     kit/                    基础组件：柔光底、卡片、状态胶囊、二级页顶栏
@@ -109,7 +159,8 @@ docs/screens/                界面截图（模拟器，未连接真机）
 ## 文档
 
 - [docs/AGENT-INTEGRATION.md](docs/AGENT-INTEGRATION.md)：给别的 Agent 看的接入说明（连接、鉴权、调用示例、推荐流程）。
-- [docs/TOOLS.md](docs/TOOLS.md)：32 个工具的清单与参数要点。
+- [docs/TOOLS.md](docs/TOOLS.md)：32 个 MCP 工具的清单与参数要点。
+- [docs/TOOLBOX.md](docs/TOOLBOX.md)：自制工具（block / cap / action、条目上限、错误码、双写通道、深链与桌面快捷方式）。
 - [docs/API.md](docs/API.md)：自带模型 API、语音模型、本机接口一览。
 - [docs/PROTOCOL.md](docs/PROTOCOL.md)：帧格式、各业务通道用途、0xF0 Moss 扩展规范。
 
