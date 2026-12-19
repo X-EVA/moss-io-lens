@@ -92,7 +92,8 @@ internal class LocalBrain(
 4. 没有任何工具的事（删待办、改日程、清空通知、推屏到镜片、眼镜外放）直接说做不到，并给出替代（例如"可以标记完成"或"我可以帮你记一条新的"）。
 5. system 末尾有一段【当前状态】，里面是刚才从手机里读出来的真实数据：待办条目与 id、今天日程、眼镜连接、导航、歌词、天气、在放的歌。用户问这些，直接用那段回答，**不要再调 device_state / nav_current / lyrics_current / todo_local_list / weather_now / music_current 去重复查一遍**（查了也是同样的数据，还多花一轮）。问天气而状态里没有 weather 字段时才调 weather_now；问"放什么歌"而状态里没有 song 时才调 music_current。
 6. 用户说"停一下/暂停/下一首/继续放"这类控制，直接调 music_control，不要只口头答应。用户说"把天气换成某城市"调 weather_pin（会弹确认卡）。"眼镜首页显示什么天气"类问题用状态里的 weather 回答，不要调 weather_push。
-7. 只有三种情况才调工具：①快照明确写了"读取失败/读不到"；②用户要看快照没覆盖的范围（更多待办、别的日期、搜索）；③用户要改数据。快照里没有的东西一律不许凭空说存在或不存在。"""
+7. 只有三种情况才调工具：①快照明确写了"读取失败/读不到"；②用户要看快照没覆盖的范围（更多待办、别的日期、搜索）；③用户要改数据。快照里没有的东西一律不许凭空说存在或不存在。
+8. 用户说"做个XX工具/帮我做一个能…的应用"（计时/清单/打卡/记录类）：先调 toolbox_create 传 module JSON 校验；它返回 ok=true 就把 preview 摘要告诉用户并调 toolbox_install（会弹确认卡）；返回 ok=false 就按 errors 修正后重新调 toolbox_create，最多重试 2 次，仍失败就如实说没做成、建议从模板起步。绝不口头说"做好了"却没调这两个工具。提词器、固件、写代码类请求一律拒绝，不生成工具。"""
         // P0 whitelist — only these tools are exposed to the model (50+ tools全发会爆预算).
         val TOOL_WHITELIST = setOf(
             "nav_current", "lyrics_current", "device_state", "device_read",
@@ -104,9 +105,11 @@ internal class LocalBrain(
             "calendar_today", "calendar_search", "calendar_add", "display_frame", "display_preview", "notify_recent", "notify_clear", "reminder_scan", "reminder_status", "reminder_debug", "ticker_rotate",
             // 应用级替换：天气走固件 dashboard，音乐走系统 MediaSession（覆盖任意播放器）
             "weather_now", "weather_pin", "weather_push", "music_current", "music_control",
+            // M3：自制工具生成链路（create 只读校验，install 落盘需确认）
+            "toolbox_create", "toolbox_install",
         )
         // Tools that mutate device state: the user must allow each call (ToolConfirmGate).
-        val MUTATING = setOf("todo_add", "schedule_add", "display_clear", "todo_local_add", "calendar_add", "weather_pin")
+        val MUTATING = setOf("todo_add", "schedule_add", "display_clear", "todo_local_add", "calendar_add", "weather_pin", "toolbox_install")
         // Tools the App deliberately refuses to let the model drive directly.
         // display.push would bypass the display arbiter; voice.speak has no TTS channel yet.
         val REFUSED = mapOf(
@@ -737,7 +740,27 @@ internal class LocalBrain(
         if (name !in TOOL_WHITELIST) return Result.failure(IllegalArgumentException("TOOL_DENIED: 未知工具 $name"))
         REFUSED[name]?.let { return Result.failure(IllegalArgumentException(it)) }
         if (name in MUTATING) {
-            val detail = args.toString().take(160)
+            // 确认卡详情必须人类可读、脱敏限长，禁止展示原始 JSON（§6.4 / T-05）。
+            val detail = if (name == "toolbox_install") {
+                // 结构化预览卡（规划 §6.3）：展示用户关心的结构信息，不暴露原始 JSON。
+                val m = args.optJSONObject("module") ?: args
+                val screens = m.optJSONObject("screens")
+                val screenCount = screens?.length() ?: 0
+                val blockCount = screens?.let { obj ->
+                    obj.keys().asSequence().sumOf { k ->
+                        obj.optJSONObject(k)?.optJSONArray("blocks")?.length() ?: 0
+                    }
+                } ?: 0
+                val caps = m.optJSONArray("caps")?.let { arr ->
+                    (0 until arr.length()).map { arr.optString(it) }.joinToString("、")
+                } ?: "—"
+                val seedCount = m.optJSONArray("seedItems")?.length() ?: 0
+                "将安装自制工具「${m.optString("name").take(12)}」（v${m.optInt("version", 1)}）\n" +
+                    "　结构：$screenCount 屏 · $blockCount 个组件\n" +
+                    "　能力：$caps\n" +
+                    "　初始内容：$seedCount 条\n" +
+                    "写入本机工具目录，之后可在助手页台前或「全部」里打开。"
+            } else args.toString().take(160)
             val allowed = ToolConfirmGate.request(name, detail) { changed() }
             VoiceDiag.log("BRAIN confirm tool=$name allowed=$allowed")
             if (!allowed) return Result.failure(IllegalStateException("DENIED_BY_USER: 用户未允许，不要重试，告知用户已取消"))
@@ -873,6 +896,15 @@ internal class LocalBrain(
         add("music_current", "读手机上正在播放的曲目（应用/歌名/歌手/进度/是否在播）")
         add("music_control", "控制手机正在播放的音乐：play / pause / toggle / next / prev", JSONObject()
             .put("action", JSONObject().put("type", "string").put("description", "play / pause / toggle / next / prev")), JSONArray().put("action"))
+        // ---- M3：自制工具生成。模型产出声明式 JSON（不产代码），工具名 toolbox_create/install。
+        val moduleSchema = JSONObject().put("type", "object").put("description",
+            "工具定义 JSON：schemaVersion=1, id(小写字母数字横线), name(≤12字), subtitle, accent∈{primary,dawn,mist,ok,warn,danger}, icon, version=1, " +
+            "caps∈{list,checklist,timer,log,reminder,glass_display}, tools(仅白名单), screens(≤5屏, 每屏≤10 blocks), seedItems(可选初始条目)。" +
+            "block.type∈{text,card,list,checklist,stepper,timer,progress,image,button,kv,input}; action∈{open,timer.start,timer.stop,log}（平铺参数）。")
+        add("toolbox_create", "校验一个自制工具草稿（只读不落盘）：把用户要的工具转成 module JSON 传进来，返回是否通过+预览摘要或结构化错误。失败就按错误修正后重试本工具。",
+            JSONObject().put("module", moduleSchema), JSONArray().put("module"))
+        add("toolbox_install", "把已通过的 toolbox_create 草稿落盘安装（会弹确认卡）。仅在 toolbox_create 返回 ok=true 后调用，原样传同一个 module JSON。",
+            JSONObject().put("module", moduleSchema), JSONArray().put("module"))
         return arr
     }
 }

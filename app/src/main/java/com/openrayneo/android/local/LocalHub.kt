@@ -246,6 +246,48 @@ object LocalHub {
             }
         }
 
+        // ---- 平台唯一计时服务（规划 v1.2 §7.3）----
+        // 模块 action、手机 Agent、外部 Agent 三条入口都经 executeTool/mcpCall → LocalHub.dispatch
+        // 到这里，共享同一份 TimerService 真相源。controllerModuleId 由门面注入，用于 owner 校验。
+        "timer_start" -> {
+            val module = args.optString("moduleId").ifBlank { "platform" }
+            val timerId = args.optString("timerId")
+            val seconds = args.optLong("seconds")
+            val label = args.optString("label").ifBlank { timerId }
+            val source = args.optString("source").ifBlank { "agent" }
+            TimerService.start(module, timerId, seconds, label, source).map { it.toJson() }
+        }
+        "timer_stop" -> {
+            val module = args.optString("moduleId").ifBlank { "platform" }
+            val owner = args.optString("ownerModuleId").ifBlank { module }
+            val caller = args.optString("callerModuleId").ifBlank { module }
+            TimerService.stop(owner, args.optString("timerId"), caller).map { it.toJson() }
+        }
+        "timer_query" -> runCatching {
+            val module = args.optString("moduleId").ifBlank { "" }
+            val timerId = args.optString("timerId").ifBlank { null }
+            if (module.isBlank()) {
+                JSONObject().put("timers", org.json.JSONArray().apply {
+                    TimerService.queryAll().forEach { put(it.toJson()) }
+                }).put("count", TimerService.queryAll().size)
+            } else {
+                TimerService.query(module, timerId).getOrThrow().toJson()
+            }
+        }
+        "timer_status" -> runCatching { TimerService.diagnosticsJson() }
+
+        // ---- M3：自制工具生成链路（模型只产 JSON，判定权在代码校验器）----
+        "toolbox_create" -> runCatching {
+            // 模型产出的 module.json（含 seedItems）作为 raw 参数直接传入；只读校验，不落盘。
+            val raw = args.optJSONObject("module") ?: args
+            com.openrayneo.android.local.toolbox.ToolboxGateway.create(raw).toJson()
+        }
+        "toolbox_install" -> runCatching {
+            val raw = args.optJSONObject("module") ?: args
+            val root = java.io.File(context.filesDir, "tools")
+            com.openrayneo.android.local.toolbox.ToolboxGateway.install(raw, root).toJson()
+        }
+
         "reminder_scan" -> runCatching { ReminderDesk.scanAndPush(context) }
 
         "reminder_status" -> runCatching { ReminderDesk.status() }

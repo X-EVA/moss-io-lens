@@ -78,6 +78,34 @@ internal fun MonetSettingsPage(model: AppModel) {
                 Text("模型、语音、对外接口", style = MaterialTheme.typography.bodySmall, color = p.inkSoft)
             }
 
+            // ── 外观 ─────────────────────────────────────────────────────────
+            GroupLabel("外观")
+            SoftCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Text("主题", style = MaterialTheme.typography.titleMedium, color = p.ink)
+                Spacer(Modifier.height(4.dp))
+                Text("跟随系统，或固定浅色 / 深色", style = MaterialTheme.typography.bodySmall, color = p.inkSoft)
+                Spacer(Modifier.height(10.dp))
+                val modes = listOf("system" to "跟随系统", "light" to "浅色", "dark" to "深色")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    modes.forEach { (value, label) ->
+                        val selected = model.appearance == value
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(100.dp))
+                                .background(if (selected) p.primary else p.cardRaised)
+                                .clickable { model.changeAppearance(value) }
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) p.onPrimary else p.inkSoft,
+                            )
+                        }
+                    }
+                }
+            }
+
             // ── 眼镜 ─────────────────────────────────────────────────────────
             GroupLabel("眼镜")
             SettingsRow(

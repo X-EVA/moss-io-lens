@@ -41,6 +41,10 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,7 +64,12 @@ import com.openrayneo.android.newui.theme.LocalMonet
  * 空会话时不放"暂无内容"这种否定式占位，而是给三个真能用的话头。
  */
 @Composable
-internal fun MonetAssistantPage(model: AppModel, onOpenMemory: () -> Unit = {}, onOpenModules: () -> Unit = {}) {
+internal fun MonetAssistantPage(
+    model: AppModel,
+    onOpenMemory: () -> Unit = {},
+    onOpenModules: () -> Unit = {},
+    onOpenTool: (String) -> Unit = {},
+) {
     val p = LocalMonet.current
     val s = model.state
     val backend = model.config.optString("mobileAgentBackend", "local").trim().lowercase()
@@ -122,6 +131,61 @@ internal fun MonetAssistantPage(model: AppModel, onOpenMemory: () -> Unit = {}, 
                     )
                 }
             }
+        }
+
+        // 自制工具台前两行（规划 v1.2 §8）：台前只认磁盘。
+        // 内置模板在首次进入时落盘，之后与用户自建工具走同一条读路径（不再有硬编码列表）。
+        val context = LocalContext.current
+        val prefs = remember { com.openrayneo.android.local.toolbox.ToolPrefs(context) }
+        var prefsVersion by remember { mutableStateOf(0) }
+        var showAllTools by remember { mutableStateOf(false) }
+        val allTiles = remember(prefsVersion) {
+            runCatching { com.openrayneo.android.local.toolbox.ToolboxCatalog.ensureBuiltins(context, prefs) }
+            com.openrayneo.android.local.toolbox.ToolboxCatalog.list(context)
+                .map { ToolTileData(id = it.id, name = it.name, glyph = it.glyph) }
+        }
+        val prefMap = remember(prefsVersion, allTiles) { allTiles.associateWith { prefs.pref(it.id) }.mapKeys { it.key.id } }
+        val visible = allTiles.filterNot { prefMap[it.id]?.removed == true }
+        val topIds = remember(prefsVersion, visible) {
+            com.openrayneo.android.local.toolbox.ToolStripOrder.topNDynamic(
+                visible.map { it.id }, prefMap, 5,
+            )
+        }
+        val topTiles = topIds.mapNotNull { id -> visible.firstOrNull { it.id == id } }
+            .map { it.copy(pinned = prefMap[it.id]?.pinnedInAssistant == true) }
+
+        fun refreshPrefs() { prefsVersion++ }
+        fun openTool(id: String) {
+            prefs.markUsed(id); refreshPrefs()
+            // 打开真实工具首屏（ToolScreen），不在台前直接触发动作。
+            onOpenTool(id)
+        }
+
+        ToolStripGrid(
+            tools = topTiles,
+            totalCount = visible.size,
+            onOpenTool = { openTool(it) },
+            onOpenAll = { showAllTools = true },
+            onCreate = { model.phoneDraft = "帮我做个工具：" },
+        )
+
+        if (showAllTools) {
+            AllToolsSheet(
+                tools = visible,
+                prefs = prefMap,
+                onDismiss = { showAllTools = false },
+                onOpenTool = { openTool(it) },
+                onTogglePin = { id ->
+                    val cur = prefs.pref(id).pinnedInAssistant
+                    prefs.setPinned(id, !cur); refreshPrefs()
+                },
+                onToggleDisable = { id ->
+                    val cur = prefs.pref(id).disabled
+                    prefs.setDisabled(id, !cur); refreshPrefs()
+                },
+                onRemove = { id -> prefs.setRemoved(id, true); refreshPrefs() },
+                onManage = { showAllTools = false; onOpenModules() }, // 二级管理页复用模块页入口，避免范围膨胀
+            )
         }
 
         MemoryStrip(model, onOpenMemory)

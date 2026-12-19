@@ -97,6 +97,9 @@ internal class MainActivity : ComponentActivity() {
                 var showLaunch by remember { mutableStateOf(true) }
                 var showModules by remember { mutableStateOf(false) }
                 var showDeviceSettings by remember { mutableStateOf(false) }
+                var openToolId by remember { mutableStateOf<String?>(null) }
+                // 壳层 Tab 由这里托管：整屏浮层返回后仍停在原来的页面。
+                val shellTab = remember { mutableStateOf(com.openrayneo.android.newui.shell.MonetTab.GLASSES) }
                 LaunchedEffect(Unit) {
                     delay(820)
                     showLaunch = false
@@ -107,9 +110,15 @@ internal class MainActivity : ComponentActivity() {
                     com.openrayneo.android.newui.ModulesScreen(model) { showModules = false }
                 } else if (showDeviceSettings) {
                     com.openrayneo.android.newui.DeviceSettingsScreen(model) { showDeviceSettings = false }
+                } else if (openToolId != null) {
+                    // 自制工具首屏：整屏接管，返回即回助手页（对话上下文不丢）。
+                    com.openrayneo.android.newui.pages.ToolScreen(
+                        toolId = openToolId!!,
+                        onBack = { openToolId = null },
+                    )
                 } else {
                 com.openrayneo.android.newui.shell.MonetApp(
-                    assistant = { openMemory -> com.openrayneo.android.newui.pages.MonetAssistantPage(model, onOpenMemory = openMemory, onOpenModules = { showModules = true }) },
+                    assistant = { openMemory -> com.openrayneo.android.newui.pages.MonetAssistantPage(model, onOpenMemory = openMemory, onOpenModules = { showModules = true }, onOpenTool = { openToolId = it }) },
                     glasses = {
                         com.openrayneo.android.newui.pages.MonetGlassesPage(
                             model,
@@ -142,6 +151,7 @@ internal class MainActivity : ComponentActivity() {
                     talkOverlay = { onClose ->
                         com.openrayneo.android.newui.TalkSheet(model, onClose)
                     },
+                    tabControl = shellTab,
                 )
                 }
                 AnimatedVisibility(
@@ -235,6 +245,14 @@ internal class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.refreshPermissions()
+        // M2：回前台恢复平台计时（切后台 pauseAll 保留状态，见 v1.2 §7.3）。
+        com.openrayneo.android.local.TimerService.resumeAll()
+    }
+
+    override fun onPause() {
+        // M2：切后台暂停全部计时，状态保留不清零（进程被杀才作废）。
+        com.openrayneo.android.local.TimerService.pauseAll()
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

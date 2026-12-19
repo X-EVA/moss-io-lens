@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -77,8 +78,12 @@ internal fun MonetApp(
     settings: @Composable () -> Unit,
     talkOverlay: (@Composable (onClose: () -> Unit) -> Unit)? = null,
     startTab: MonetTab = MonetTab.GLASSES,
+    /** 外部托管当前 Tab：整屏浮层（模块/设备设置/工具）返回时不能让壳层状态被销毁而跳回眼镜页。 */
+    tabControl: MutableState<MonetTab>? = null,
 ) {
-    var tab by remember { mutableStateOf(startTab) }
+    val fallbackTab = remember { mutableStateOf(startTab) }
+    val tabHolder = tabControl ?: fallbackTab
+    val tab = tabHolder.value
     var showTalk by remember { mutableStateOf(false) }
     val p = LocalMonet.current
 
@@ -95,7 +100,7 @@ internal fun MonetApp(
             CompositionLocalProvider(LocalLensForm provides form) {
                 val page: @Composable () -> Unit = {
                     when (tab) {
-                        MonetTab.ASSISTANT -> assistant { tab = MonetTab.MEMORY }
+                        MonetTab.ASSISTANT -> assistant { tabHolder.value = MonetTab.MEMORY }
                         MonetTab.GLASSES -> glasses()
                         MonetTab.MEMORY -> memory()
                         MonetTab.SETTINGS -> settings()
@@ -111,7 +116,7 @@ internal fun MonetApp(
                             )
                             .imePadding(),
                     ) {
-                        MonetRail(tab, compact = form == LensForm.SHORT, onSelect = { tab = it }, onTalk = { showTalk = true })
+                        MonetRail(tab, compact = form == LensForm.SHORT, onSelect = { tabHolder.value = it }, onTalk = { showTalk = true })
                         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                             Box(Modifier.fillMaxSize().widthIn(max = if (form == LensForm.EXPANDED) 900.dp else 720.dp)) {
                                 page()
@@ -129,7 +134,7 @@ internal fun MonetApp(
                     ) {
                         Box(Modifier.fillMaxWidth().weight(1f)) { page() }
                         Box(Modifier.fillMaxWidth().background(p.ground).padding(bottom = 10.dp)) {
-                            MonetDock(tab, onSelect = { tab = it }, onTalk = { showTalk = true })
+                            MonetDock(tab, onSelect = { tabHolder.value = it }, onTalk = { showTalk = true })
                         }
                     }
                 }

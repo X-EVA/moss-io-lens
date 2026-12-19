@@ -1012,6 +1012,12 @@ internal class BridgeService : Service() {
 
     private fun mcpCall(name: String, args: JSONObject, completion: (Result<JSONObject>) -> Unit) {
         VoiceDiag.log("MCP call=$name")
+        // 裁决 D11：外部 Agent 的计时工具一期不开放。LocalHub 已认领 timer_*，
+        // 这里在 mcpCall 入口显式拒绝，避免外部 Agent 经 MCP 绕过手机 Agent 的授权边界。
+        if (name.startsWith("timer_")) {
+            completion(Result.failure(IllegalArgumentException("TIMER_EXTERNAL_DISABLED: 外部 Agent 计时工具一期不开放，二期随工具化统一评审")))
+            return
+        }
         com.openrayneo.android.local.LocalHub.dispatch(name, args, applicationContext)?.let {
             completion(it); return
         }
