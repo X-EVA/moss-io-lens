@@ -235,15 +235,43 @@ internal fun MonetGlassesPage(
             )
         }
 
+        // ── 连接信息 ──────────────────────────────────────────────────────────
+        if (linked && snapshot.loaded) {
+            Spacer(Modifier.height(14.dp))
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                SoftCard(padding = 14.dp) {
+                    val battery = snapshot.status.deviceInt("battery")
+                    val charging = snapshot.status.deviceFlag("isCharging")
+                    val version = snapshot.settings.optString("firmwareVersion")
+                    if (battery != null) {
+                        InfoRow(
+                            "电量",
+                            "$battery%" + when (charging) {
+                                true -> " · 充电中"
+                                false -> ""
+                                null -> ""
+                            },
+                        )
+                    }
+                    if (version.isNotBlank()) InfoRow("固件", version)
+                    InfoRow("连接", if (s.glasses.link.phase == LinkPhase.FULL) "已连接" else "—", valueTint = p.ok)
+                }
+            }
+        }
+
         // ── 亮度 ─────────────────────────────────────────────────────────────
         Spacer(Modifier.height(18.dp))
         Box(Modifier.padding(horizontal = 16.dp)) {
             Column(Modifier.fillMaxWidth()) {
                 SectionHeader("显示亮度", if (editable) "松手后写入眼镜 · 1–17" else "连接眼镜后可调")
-                SoftCard {
+                SoftCard(padding = 14.dp) {
                     val current = snapshot.status.deviceInt("brightness")
                     if (current == null) {
-                        Text("尚未读到亮度值", style = MaterialTheme.typography.bodySmall, color = p.inkFaint)
+                        Text(
+                            if (linked) "等待眼镜回报亮度…" else "尚未读到亮度值 · 连接后自动读取",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.inkFaint,
+                        )
                     } else {
                         var value by remember(current) { mutableIntStateOf(current) }
                         var pending by remember { mutableStateOf<Int?>(null) }
@@ -332,6 +360,23 @@ internal fun MonetGlassesPage(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             PrimaryPill("应用", onClick = { model.attempt { model.service().deviceSettings.display(height, distance) } }, enabled = editable && dirty)
                         }
+                    }
+                }
+            }
+        } else {
+            Spacer(Modifier.height(18.dp))
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                Column {
+                    SectionHeader(
+                        "画面位置",
+                        if (linked) "眼镜尚未上报画面参数，稍后再看" else "连接眼镜后读取视野高度与距离",
+                    )
+                    SoftCard(padding = 14.dp) {
+                        Text(
+                            if (linked) "正在等待眼镜回报 displayConfig…" else "连接后可调，写入后由眼镜回读确认",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = p.inkFaint,
+                        )
                     }
                 }
             }

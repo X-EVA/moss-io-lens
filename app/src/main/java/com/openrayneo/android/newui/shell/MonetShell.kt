@@ -71,7 +71,7 @@ internal enum class MonetTab { ASSISTANT, GLASSES, MEMORY, SETTINGS }
  */
 @Composable
 internal fun MonetApp(
-    assistant: @Composable () -> Unit,
+    assistant: @Composable (openMemory: () -> Unit) -> Unit,
     glasses: @Composable () -> Unit,
     memory: @Composable () -> Unit,
     settings: @Composable () -> Unit,
@@ -95,7 +95,7 @@ internal fun MonetApp(
             CompositionLocalProvider(LocalLensForm provides form) {
                 val page: @Composable () -> Unit = {
                     when (tab) {
-                        MonetTab.ASSISTANT -> assistant()
+                        MonetTab.ASSISTANT -> assistant { tab = MonetTab.MEMORY }
                         MonetTab.GLASSES -> glasses()
                         MonetTab.MEMORY -> memory()
                         MonetTab.SETTINGS -> settings()

@@ -3,6 +3,7 @@
 package com.openrayneo.android.newui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,19 +37,24 @@ import com.openrayneo.android.glassesPose
 @Composable
 internal fun SectionTitle(text: String, sub: String? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-        Text(text, style = MaterialTheme.typography.titleLarge)
-        sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LensColors.TextMuted) }
+        Text(text, style = MaterialTheme.typography.titleMedium)
+        sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LensColors.TextFaint) }
     }
 }
 
+/**
+ * 旧页面的唯一卡片原语。骨架换成莫奈之后它也跟着换：22dp 圆角、一根发丝线、零阴影。
+ * 这一处改动让助手/记忆/模块/设备设置四页同时跟上，不必逐页重写。
+ */
 @Composable
 internal fun LensCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(LensColors.Surface)
+            .border(1.dp, LensColors.Border, RoundedCornerShape(22.dp))
             .padding(16.dp),
         content = content,
     )

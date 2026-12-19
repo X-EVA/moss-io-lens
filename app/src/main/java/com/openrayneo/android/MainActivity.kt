@@ -109,7 +109,7 @@ internal class MainActivity : ComponentActivity() {
                     com.openrayneo.android.newui.DeviceSettingsScreen(model) { showDeviceSettings = false }
                 } else {
                 com.openrayneo.android.newui.shell.MonetApp(
-                    assistant = { com.openrayneo.android.newui.AssistantScreen(model) {} },
+                    assistant = { openMemory -> com.openrayneo.android.newui.pages.MonetAssistantPage(model, onOpenMemory = openMemory, onOpenModules = { showModules = true }) },
                     glasses = {
                         com.openrayneo.android.newui.pages.MonetGlassesPage(
                             model,
