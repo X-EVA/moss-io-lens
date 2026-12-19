@@ -6,7 +6,7 @@
 
 > 同名的 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 仓库是**另一件东西**——macOS 蓝牙桥（Swift），不是本工程的安卓底座，代码也不相通。
 >
-> 当前版本 `1.6.1-moss`（versionCode 46）。Debug 包名 `com.openrayneo.android.lens`，可与早期的探针包（`.probe`）共存。
+> 当前版本 `1.6.2-moss`（versionCode 47）。Debug 包名 `com.openrayneo.android.lens`，可与早期的探针包（`.probe`）共存。
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：仓库与 APK 里都带着自建固件包（原厂 1.0.8.13 + Moss 扩展），**一次真机都没刷过**；刷机可能变砖且掉保修，录音转写需自行合规。
 
@@ -18,18 +18,18 @@
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `moss-1.6.1-moss.apk`（约 107 MB / 102.5 MiB，含内置固件包） |
-| 版本 | `1.6.1-moss`（versionCode 46） |
+| 文件 | `moss-1.6.2-moss.apk`（约 101.7 MiB，含内置固件包） |
+| 版本 | `1.6.2-moss`（versionCode 47） |
 | 包名 | `com.openrayneo.android.lens`（可与早期探针包 `.probe` 共存） |
 | 最低系统 | Android 12（compileSdk 36） |
 | 架构 | arm64-v8a |
-| SHA-256 | `0759f28932d1ae2e645bae0a6b4cbab96623186ed01c12195de2fe8efe26748c` |
+| SHA-256 | `5735b564e1e9cb0cc5be1f9d1c7dc5af7e26dc8413e554e0dfb8bd014f4d2c7a` |
 
 ```bash
 # 校验
-sha256sum moss-1.6.1-moss.apk
+sha256sum moss-1.6.2-moss.apk
 # 安装（手机开 USB 调试）
-adb install -r moss-1.6.1-moss.apk
+adb install -r moss-1.6.2-moss.apk
 ```
 
 三点必须说清楚：
@@ -166,6 +166,26 @@ APK 里不带大模型，也故意不做首次启动的弹窗引导——说明�
 - **版本确认**：收到 type 9 后不再立刻查版本，而是等同一副眼镜重连、确认系统版本匹配且校验通过，才标 `completed`。
 - **取消能真停**：分片超时从「每片一个休眠线程」改成可取消协程，取消后不会继续发。
 - **本地预检与设备预检分开**：`firmware_probe` 只校包、不连眼镜；`firmware_push` 才做设备侧检查。
+
+### 1.6.2 删了什么
+
+1.6.1 里有两套界面：新的 `newui/`（Monet）和更早的 `CompanionApp` 那套。查调用点发现旧的那套已经没人调用了——`CompanionApp()` 只在自己文件里出现，它的子页面（引导、配置、诊断、会话详情、助手页）也只被它调用。于是删掉整片死代码：
+
+| 删除 | 行数 |
+| --- | --- |
+| `CompanionApp.kt` | 672 |
+| `SetupScreens.kt`（引导/配置/诊断） | 592 |
+| `ConversationScreen.kt`（会话列表 + 详情） | 420 |
+| `AssistantScreen.kt`（旧助手页） | 517 |
+| `GlassesPreview.kt`（导航格预览） | 160 |
+| `CompanionContentScreen.kt` | 150 |
+| 合计 | 约 2,500 行 |
+
+`ConversationScreen.kt` 里唯一还在用的 `HistoricalSpeakerDialog`（批量更正/拆分历史发言人）挪到了 `SpeakerHistoryDialog.kt`，行为不变。
+
+保留的：`DesignTokens.kt`、`CompanionTheme.kt` 里的 `Note`/`ToolButton`/`SectionLabel` 等组件仍在被语音设置、眼镜设置页使用；`CompanionLibraryScreen.kt` 里的 `TeleprompterScreen`/`AgentServerScreen` 也还在。
+
+顺带把 1.6.1 遗留的一条 lint Hint 修掉（`FirmwareScreen` 的 `mutableStateOf(0L)` → `mutableLongStateOf`）。现在 `lintDebug` 是 **0 Error / 82 Warning / 5 Hint**。
 
 ## 构建
 

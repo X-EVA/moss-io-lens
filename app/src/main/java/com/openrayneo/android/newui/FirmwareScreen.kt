@@ -57,7 +57,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
     var hash by remember { mutableStateOf<String?>(null) }
     val builtin = hash == BuiltinFirmware.SHA256
     var archiveName by remember { mutableStateOf("") }
-    var archiveSize by remember { mutableStateOf(0L) }
+    var archiveSize by remember { mutableLongStateOf(0L) }
     var version by remember { mutableStateOf("") }
     var status by remember { mutableStateOf(JSONObject()) }
     var note by remember { mutableStateOf("") }

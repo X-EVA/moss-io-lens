@@ -13,8 +13,8 @@ android {
         applicationId = "com.openrayneo.android"
         minSdk = 33
         targetSdk = 36
-        versionCode = 46
-        versionName = "1.6.1"
+        versionCode = 47
+        versionName = "1.6.2"
         ndk { abiFilters += providers.gradleProperty("openrayneo.abis").orElse("arm64-v8a").get().split(',') }
     }
     buildTypes {
