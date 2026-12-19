@@ -2,9 +2,11 @@
 
 把雷鸟 iO 智能眼镜接到本机 AI：镜片滚动字幕、导航/歌词 HUD、语音唤醒对话、固件升级、设备设置，以及一个只监听本机的 MCP 端点，让任何外部 Agent 直接驱动眼镜。
 
-这是叠在公开项目 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo)（Apache-2.0）之上的安卓端分支，产品名 **Moss**。上游提供连接、协议编解码与基础 UI；本仓库负责本机 Agent、语音链路、镜屏仲裁、设备设置与自建固件扩展。
+本项目源自作者此前的 Android 实验工程 **OpenRayneo**（未单独公开发布），沿用其包名 `com.openrayneo.android`、蓝牙/SPP 连接层、协议编解码与基础界面代码；自 2026-12-17 首个公开版本起，仓库由本项目独立演进，产品名 **Moss**。本仓库新增的是本机 Agent、语音链路、镜屏仲裁、设备设置与自建固件扩展。
 
-> 当前版本 `1.6.1-moss`（versionCode 46）。Debug 包名 `com.openrayneo.android.lens`，可与上游探针包共存。
+> 同名的 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 仓库是**另一件东西**——macOS 蓝牙桥（Swift），不是本工程的安卓底座，代码也不相通。
+>
+> 当前版本 `1.6.1-moss`（versionCode 46）。Debug 包名 `com.openrayneo.android.lens`，可与早期的探针包（`.probe`）共存。
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：仓库与 APK 里都带着自建固件包（原厂 1.0.8.13 + Moss 扩展），**一次真机都没刷过**；刷机可能变砖且掉保修，录音转写需自行合规。
 
@@ -18,7 +20,7 @@
 | --- | --- |
 | 文件 | `moss-1.6.1-moss.apk`（约 107 MB / 102.5 MiB，含内置固件包） |
 | 版本 | `1.6.1-moss`（versionCode 46） |
-| 包名 | `com.openrayneo.android.lens`（可与上游探针包 `.probe` 共存） |
+| 包名 | `com.openrayneo.android.lens`（可与早期探针包 `.probe` 共存） |
 | 最低系统 | Android 12（compileSdk 36） |
 | 架构 | arm64-v8a |
 | SHA-256 | `0759f28932d1ae2e645bae0a6b4cbab96623186ed01c12195de2fe8efe26748c` |
@@ -240,7 +242,7 @@ docs/screens/                界面截图（模拟器，未连接真机）
 
 ## 许可证与致谢
 
-本仓库代码以 Apache-2.0 发布，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。上游 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 同样为 Apache-2.0；语音链路依赖 sherpa-onnx、Silero VAD、SenseVoice、GTCRN、campplus 等开源模型，界面里的产品图 `rayneo_io_hero.png` 仅用于本项目的产品展示，不代表雷鸟官方授权。
+本仓库代码以 Apache-2.0 发布，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。包名与部分连接层代码源自作者此前的 Android 工程 OpenRayneo（未单独公开），版权与许可是同一版权人，见 NOTICE 的「代码来源」；语音链路依赖 sherpa-onnx、Silero VAD、SenseVoice、GTCRN、campplus 等开源模型，界面里的产品图 `rayneo_io_hero.png` 仅用于本项目的产品展示，不代表雷鸟官方授权。
 
 本项目与雷鸟创新（RayNeo）无隶属关系，固件改动仅供个人研究，刷写风险自担。
 

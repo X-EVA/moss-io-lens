@@ -2,14 +2,15 @@ Moss (OpenLens) — 雷鸟 iO 旁听助手
 Copyright 2026 Tobi1chi and the Moss contributors
 Licensed under the Apache License, Version 2.0 (see LICENSE)
 
-本产品是 OpenRayneo 的二次开发分支。
+代码来源
+  本仓库源自作者此前的 Android 实验工程 OpenRayneo（同版权人，未单独公开发布，
+  因此没有可引用的上游 URL）。沿用其包名（com.openrayneo.android）、蓝牙/SPP
+  连接层、协议编解码与部分基础界面代码；这些文件自 2026-12-17 首个公开版本起
+  未做重写，版权头随仓库一并标注为 Copyright 2026 Tobi1chi。
+  其余部分（本机 Agent、语音链路、镜屏仲裁、设备设置、固件升级、工具箱）为本项目新写。
 
-上游项目
-  OpenRayneo — https://github.com/Tobi1chi/OpenRayneo
-  Copyright 2026 Tobi1chi
-  License: Apache-2.0
-  本仓库沿用其包名（com.openrayneo.android）、连接层、协议编解码与部分界面代码，
-  修改过的文件保留原有版权头，新增文件标注同样的 SPDX 标识。
+  注意：GitHub 上的 Tobi1chi/OpenRayneo 是另一件东西——macOS 蓝牙桥（Swift），
+  与本工程的安卓底座无关，也不含 com.openrayneo.android 的任何代码。
 
 第三方组件 / 模型
   sherpa-onnx (k2-fsa)                      Apache-2.0    本地语音识别、降噪、VAD 运行时

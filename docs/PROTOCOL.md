@@ -1,6 +1,6 @@
 # 协议摘要
 
-只记录本应用实际用到、并且已经实测过的部分。字段级细节以 `ProtocolCodec.kt`、`GlasslyWire.kt` 为准；上游 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 的文档更完整。
+只记录本应用实际用到、并且已经实测过的部分。字段级细节以 `ProtocolCodec.kt`、`GlasslyWire.kt` 为准；本文档是这些实现的可读摘要，不作为协议权威。
 
 ## 1. 帧格式
 
