@@ -37,7 +37,6 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     androidResources { noCompress += "onnx" }
     sourceSets.getByName("main").assets.srcDir("../../ThirdParty/SherpaOnnx")
-    sourceSets.getByName("test").resources.srcDir("../../Tests/Fixtures")
 }
 
 val prepareVoiceModels by tasks.registering(Exec::class) {
