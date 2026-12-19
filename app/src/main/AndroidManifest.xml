@@ -28,6 +28,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 自制工具深链：moss://tool/<id>，桌面快捷方式与外部唤起共用这一条。 -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="moss" android:host="tool" />
+            </intent-filter>
         </activity>
         <service android:name=".BridgeService" android:exported="false" android:foregroundServiceType="connectedDevice|location" />
         <service android:name=".NavigationNotifications" android:exported="true"

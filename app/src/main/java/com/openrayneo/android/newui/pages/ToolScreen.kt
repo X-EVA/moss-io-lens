@@ -53,6 +53,7 @@ import com.openrayneo.android.local.toolbox.ItemDecl
 import com.openrayneo.android.local.toolbox.ToolPrefs
 import com.openrayneo.android.local.toolbox.ToolboxCatalog
 import com.openrayneo.android.local.toolbox.ToolboxRepository
+import com.openrayneo.android.local.toolbox.ToolShortcuts
 import com.openrayneo.android.local.toolbox.tagsFromFilter
 import com.openrayneo.android.newui.kit.GlowBackdrop
 import com.openrayneo.android.newui.kit.InfoRow
@@ -193,7 +194,21 @@ internal fun ToolScreen(toolId: String, onBack: () -> Unit) {
                 title = module.name,
                 subtitle = screen?.title ?: module.subtitle,
                 onBack = onBack,
-                action = { StatusPill("v${module.version}", PillTone.Accent) },
+                action = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        QuietPill("钉桌面", onClick = {
+                            if (!ToolShortcuts.isSupported(context)) {
+                                Toast.makeText(context, "这个桌面不支持快捷方式", Toast.LENGTH_SHORT).show()
+                            } else if (ToolShortcuts.pin(context, module.id, module.name)) {
+                                Toast.makeText(context, "已发起，去桌面点「添加」", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "钉不上去，可能被系统限制了", Toast.LENGTH_SHORT).show()
+                            }
+                        })
+                        Spacer(Modifier.width(8.dp))
+                        StatusPill("v${module.version}", PillTone.Accent)
+                    }
+                },
             )
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),

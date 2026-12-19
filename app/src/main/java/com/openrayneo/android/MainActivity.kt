@@ -35,6 +35,8 @@ import org.json.JSONObject
 
 internal class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
+    /** 深链要打开的工具 id：提到 Activity 层，冷启动与 onNewIntent 都能落到同一处。 */
+    private val deepLinkTool = androidx.compose.runtime.mutableStateOf<String?>(null)
     private var exportRecord: String? = null
     private val exportAudio = registerForActivityResult(ActivityResultContracts.CreateDocument("audio/wav")) { uri ->
         val id = exportRecord; exportRecord = null
@@ -85,8 +87,21 @@ internal class MainActivity : ComponentActivity() {
             }
         }
 
+    /** moss://tool/<id> → 直接开工具页；解析不出来就当普通启动，不打扰。 */
+    private fun handleDeepLink(intent: Intent?) {
+        val raw = intent?.dataString ?: return
+        com.openrayneo.android.local.toolbox.ToolDeepLink.parse(raw)?.let { deepLinkTool.value = it }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLink(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleDeepLink(intent)
         voiceSource =
             savedInstanceState?.getString("voiceSource")?.let(AnswerSource::valueOf)
                 ?: AnswerSource.MOBILE_AGENT
@@ -97,9 +112,9 @@ internal class MainActivity : ComponentActivity() {
                 var showLaunch by remember { mutableStateOf(true) }
                 var showModules by remember { mutableStateOf(false) }
                 var showDeviceSettings by remember { mutableStateOf(false) }
-                var openToolId by remember { mutableStateOf<String?>(null) }
+                var openToolId by deepLinkTool
                 // 壳层 Tab 由这里托管：整屏浮层返回后仍停在原来的页面。
-                val shellTab = remember { mutableStateOf(com.openrayneo.android.newui.shell.MonetTab.GLASSES) }
+                val shellTab = remember { mutableStateOf(if (deepLinkTool.value != null) com.openrayneo.android.newui.shell.MonetTab.ASSISTANT else com.openrayneo.android.newui.shell.MonetTab.GLASSES) }
                 LaunchedEffect(Unit) {
                     delay(820)
                     showLaunch = false
