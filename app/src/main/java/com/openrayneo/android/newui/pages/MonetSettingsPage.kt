@@ -67,6 +67,9 @@ internal fun MonetSettingsPage(model: AppModel) {
     var showDeviceSettings by remember { mutableStateOf(false) }
     var showFirmware by remember { mutableStateOf(false) }
 
+    // 每次进设置页都对一次电池优化状态：用户可能刚从系统弹窗回来。
+    androidx.compose.runtime.LaunchedEffect(Unit) { model.refreshBatteryState() }
+
     if (showCapabilities) return CapabilityScreen(model) { showCapabilities = false }
     if (showDeviceSettings) return DeviceSettingsScreen(model) { showDeviceSettings = false }
     if (showFirmware) return FirmwareScreen(model) { showFirmware = false }
@@ -127,6 +130,61 @@ internal fun MonetSettingsPage(model: AppModel) {
                 danger = true,
                 onClick = { showFirmware = true },
             )
+
+            // ── 后台运行 ─────────────────────────────────────────────────────
+            GroupLabel("后台运行")
+            SoftCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("后台常驻", style = MaterialTheme.typography.titleMedium, color = p.ink)
+                        Text(
+                            if (model.state.serviceForeground) "前台服务运行中 · 划掉任务卡也在跑"
+                            else "未常驻 · 只跟随界面存活",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (model.state.serviceForeground) p.ok else p.warn,
+                        )
+                    }
+                    Switch(
+                        checked = model.alwaysOn,
+                        onCheckedChange = { model.setAlwaysOnMode(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = p.onPrimary,
+                            checkedTrackColor = p.primary,
+                            uncheckedThumbColor = p.inkFaint,
+                            uncheckedTrackColor = p.cardRaised,
+                            uncheckedBorderColor = p.hairline,
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "开着的时候，Agent 回复、本机 MCP 入口、眼镜连接、工具计时在锁屏 / 切后台 / 划掉任务卡之后继续跑；关掉只为省电，切后台就可能被系统回收。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = p.inkSoft,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("电池优化", style = MaterialTheme.typography.bodyMedium, color = p.ink)
+                        Text(
+                            if (model.batteryExempt) "已豁免，Doze 不会掐后台轮次"
+                            else "受系统限制 · 长时间待机后可能延迟醒",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (model.batteryExempt) p.ok else p.warn,
+                        )
+                    }
+                    QuietPill(
+                        if (model.batteryExempt) "已加入白名单" else "加入白名单",
+                        onClick = { model.requestIgnoreBatteryOptimizations() },
+                    )
+                }
+                Text(
+                    "通知栏那条「Moss」通知就是常驻凭证，上面能直接停服务。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = p.inkFaint,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
 
             // ── 模型与接口 ───────────────────────────────────────────────────
             GroupLabel("模型与接口")
@@ -286,7 +344,7 @@ internal fun MonetSettingsPage(model: AppModel) {
             SoftCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Text("Key 加密保存在此设备（Android Keystore），不会上传；换手机要重新填。", style = MaterialTheme.typography.bodySmall, color = p.inkSoft)
                 Text(
-                    "Moss · 旁听助手 v1.4.1-moss · 全程本机运行，模型只出文字",
+                    "Moss · 旁听助手 v${com.openrayneo.android.BuildConfig.VERSION_NAME} · 全程本机运行，模型只出文字",
                     style = MaterialTheme.typography.bodySmall,
                     color = p.inkFaint,
                     modifier = Modifier.padding(top = 6.dp),

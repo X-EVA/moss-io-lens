@@ -6,6 +6,7 @@ import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.*
+import androidx.core.content.ContextCompat
 import com.openrayneo.android.glassly.GlasslyController
 import com.openrayneo.android.glassly.GlasslyLink
 import com.openrayneo.android.glassly.GlasslyWire
@@ -244,33 +245,75 @@ internal class BridgeService : Service() {
         main.postDelayed(audioRefresh, 1_000)
     }
     override fun onBind(intent: Intent): IBinder = binder
+
+    /**
+     * 后台常驻的入口：真正把服务「启动」成前台服务，而不是只靠 Activity 的绑定活着。
+     * 只绑定（BIND_AUTO_CREATE）时，界面一被回收服务就散；启动 + 前台后，
+     * 划掉任务卡、锁屏、切后台都不会把 Agent / MCP / 眼镜连接带走。
+     */
+    companion object {
+        private const val ACTION_ENSURE = "ENSURE"
+        private const val ACTION_STOP = "STOP"
+
+        fun ensureRunning(context: android.content.Context) {
+            val intent = Intent(context, BridgeService::class.java).setAction(ACTION_ENSURE)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+
+        fun stopRunning(context: android.content.Context) {
+            runCatching { context.stopService(Intent(context, BridgeService::class.java)) }
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "STOP") {
+        if (intent?.action == ACTION_STOP) {
             cancelAnswer(AnswerSource.MOBILE_AGENT); closeCodex()
             dispatch(GlassesEvent.StopNavigation)
             stopAfterDisconnect = true
             disconnect()
         } else {
-            val granted = checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) ==
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                onLog("缺少蓝牙连接权限，无法启动前台连接服务")
-                foreground = false
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            val serviceTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+            promoteToForeground()
+        }
+        // 被系统回收后自己回来：回来时 intent 可能为 null，照样把前台服务立起来。
+        return START_STICKY
+    }
+
+    /** 按当前权限挑类型起前台服务；蓝牙权限没给就退化成 specialUse，不能让服务起不来。 */
+    private fun promoteToForeground() {
+        val bluetooth = checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val typed = if (bluetooth) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
                 if (PhoneLocation.allowed(this)) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
-            runCatching {
-                startForeground(1, notification(), serviceTypes)
+        } else 0
+        val attempts = buildList {
+            if (typed != 0) add(typed)
+            add(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        }
+        for (type in attempts) {
+            val started = runCatching {
+                startForeground(1, notification(), type)
                 foreground = true
-            }.onFailure { error ->
-                onLog("前台连接服务启动失败：${error.javaClass.simpleName}")
-                foreground = false
-                stopSelf()
+            }.isSuccess
+            if (started) {
+                if (type == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE && !bluetooth) {
+                    onLog("后台常驻已开启（未授予附近设备权限，先以待机模式运行）")
+                }
+                return
             }
         }
-        return START_NOT_STICKY
+        onLog("前台常驻服务启动失败，后台可能被系统回收")
+        foreground = false
+    }
+
+    /** 前台常驻是否在跑（设置页拿来显示状态）。 */
+    val isForegroundRunning: Boolean get() = foreground
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // 用户划掉任务卡：界面没了，但 Agent / MCP / 眼镜连接继续待命。
+        if (!foreground) promoteToForeground()
+        onLog("界面已关闭，Moss 在后台继续待命")
+        super.onTaskRemoved(rootIntent)
     }
 
     fun enableLocationWhileVisible() {

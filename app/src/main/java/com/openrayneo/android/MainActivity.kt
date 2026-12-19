@@ -283,13 +283,14 @@ internal class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         model.refreshPermissions()
+        model.refreshBatteryState()
         // M2：回前台恢复平台计时（切后台 pauseAll 保留状态，见 v1.2 §7.3）。
         com.openrayneo.android.local.TimerService.resumeAll()
     }
 
     override fun onPause() {
-        // M2：切后台暂停全部计时，状态保留不清零（进程被杀才作废）。
-        com.openrayneo.android.local.TimerService.pauseAll()
+        // 后台常驻开着时计时继续跑（前台服务在盯着），只有关掉常驻才按老逻辑暂停。
+        if (!model.alwaysOn) com.openrayneo.android.local.TimerService.pauseAll()
         super.onPause()
     }
 

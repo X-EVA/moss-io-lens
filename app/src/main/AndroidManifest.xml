@@ -11,6 +11,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- 后台常驻：没有蓝牙权限时退化成 specialUse 类型的常驻服务，保证 Agent / MCP 不随界面回收 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 让用户能一键把本 App 从电池优化里排掉，否则 Doze 会掐掉后台轮次 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 迁移批次：手机本地日程（calendar_today / calendar_search 只读，写入留到需要时再开） -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
@@ -36,7 +40,13 @@
                 <data android:scheme="moss" android:host="tool" />
             </intent-filter>
         </activity>
-        <service android:name=".BridgeService" android:exported="false" android:foregroundServiceType="connectedDevice|location" />
+        <service android:name=".BridgeService" android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="connectedDevice|location|specialUse">
+            <!-- 没有附近设备权限时用这个子类型起前台服务（仅自编译 / 侧载包，不上 Play） -->
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="local agent runtime: keeps glasses link, local MCP endpoint and timers alive off-screen" />
+        </service>
         <service android:name=".NavigationNotifications" android:exported="true"
             android:label="@string/navigation_listener_label" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>

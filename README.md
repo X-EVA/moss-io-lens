@@ -4,7 +4,7 @@
 
 这是叠在公开项目 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo)（Apache-2.0）之上的安卓端分支，产品名 **Moss**。上游提供连接、协议编解码与基础 UI；本仓库负责本机 Agent、语音链路、镜屏仲裁、设备设置与自建固件扩展。
 
-> 当前版本 `1.4.2-moss`（versionCode 43）。Debug 包名 `com.openrayneo.android.lens`，可与上游探针包共存。
+> 当前版本 `1.5.0-moss`（versionCode 44）。Debug 包名 `com.openrayneo.android.lens`，可与上游探针包共存。
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：本项目不提供固件镜像、固件部分未上真机、刷机可能变砖且掉保修、录音转写需自行合规。
 
@@ -16,24 +16,24 @@
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `moss-1.4.2-moss.apk`（约 96 MB / 91.6 MiB） |
-| 版本 | `1.4.2-moss`（versionCode 43） |
+| 文件 | `moss-1.5.0-moss.apk`（约 100 MB / 95 MiB） |
+| 版本 | `1.5.0-moss`（versionCode 44） |
 | 包名 | `com.openrayneo.android.lens`（可与上游探针包 `.probe` 共存） |
 | 最低系统 | Android 12（compileSdk 36） |
 | 架构 | arm64-v8a |
-| SHA-256 | `bb19b2939b2263e0bb258b3269d5e39229475a3bc60e65df72a130ef21571b3b` |
+| SHA-256 | `fe7df8855d7e85f4ced4cdf887700ec1980d7f1a1a18a334cbf5a9759854bccc` |
 
 ```bash
 # 校验
-sha256sum moss-1.4.2-moss.apk
+sha256sum moss-1.5.0-moss.apk
 # 安装（手机开 USB 调试）
-adb install -r moss-1.4.2-moss.apk
+adb install -r moss-1.5.0-moss.apk
 ```
 
 三点必须说清楚：
 
 1. **这是 debug 签名包**。可以直接装、可以直接用，但**不能覆盖安装官方原版 App**（签名不同），也不能用于上架。自己出正式包请按下面的「构建」自签名。
-2. **96 MB 里大半是调试版未压缩的 dex（约 60 MB）与 arm64 原生库（约 30 MB，onnxruntime + sherpa-onnx）**。自己开 R8 编译能小很多，这里优先保证「下载就能装、装了就能跑」。
+2. **100 MB 里大半是调试版未压缩的 dex（约 60 MB）与 arm64 原生库（约 30 MB，onnxruntime + sherpa-onnx）**。自己开 R8 编译能小很多，这里优先保证「下载就能装、装了就能跑」。
 3. **APK 里没有任何 API Key、Token 或语音大模型**。模型 Key 要你在 App 里自己填，识别/说话人/分段三个模型要自己下（见「装好之后要自己做的三件事」）。
 
 ## 能做什么
@@ -47,6 +47,7 @@ adb install -r moss-1.4.2-moss.apk
 - **自带模型**：任何 OpenAI 兼容的 `base_url + model + key` 都能填进来，支持备用链；Key 用 Android Keystore 加密保存在本机。
 - **自制工具**：一句话做一个自己的小应用（计时、打卡、清单、训练计划…）。工具是声明式 JSON，原生渲染，不执行第三方代码；可手动加条目、可钉到手机桌面、可被 `moss://tool/<id>` 唤起。见 [docs/TOOLBOX.md](docs/TOOLBOX.md)。
 - **记忆**：说一句「记住…」就存进长期记忆；每轮对话按小时归档，随时回看。
+- **后台常驻**：前台服务 + `START_STICKY`，划掉任务卡、锁屏、切后台之后 Agent / MCP / 眼镜连接 / 工具计时继续跑；默认开，设置 → 后台运行 可关，并可一键加入电池优化白名单。
 - **界面**：莫奈柔光一套令牌，浅色/深色双主题；四个 Tab（助手 / 眼镜 / 记忆 / 设置），二级页共用同一个顶栏。返回是逐层回退：模块页、功能全景、眼镜设置、工具页、语音面板都先回上一级，非「眼镜」Tab 先回首页，只有停在「眼镜」页且没有浮层时才退出 App。
 
 ## 界面
@@ -110,6 +111,23 @@ APK 里不带大模型，也故意不做首次启动的弹窗引导——说明�
 3. **（可选）接管 Agent**：设置 → MCP 接入，复制 `URL + Token`，把地址给你的外部 Agent。接法见 [docs/AGENT-INTEGRATION.md](docs/AGENT-INTEGRATION.md)。
 
 配对眼镜走应用内现有的五步引导（蓝牙配对没法在文档里完成），其余设置项在“设置 → 眼镜设置”里，与官方 App 一一对应。
+
+## 后台运行（常驻）
+
+旁听助手不是“打开才干活”的应用：Agent 回复、本机 MCP 入口、眼镜连接、工具计时都需要在锁屏、切后台、甚至划掉任务卡之后继续跑。所以它默认是一个**前台服务**。
+
+| 项 | 行为 |
+| --- | --- |
+| 默认状态 | 打开 App 即起前台服务，通知栏常驻一条「Moss」通知 |
+| 划掉任务卡 | 界面消失，服务继续；`START_STICKY`，被系统杀掉会自己回来 |
+| 切后台 / 锁屏 | 眼镜连接、MCP `127.0.0.1:3090`、Agent 轮次、工具计时继续 |
+| 关掉常驻 | 设置 → 后台运行 → 后台常驻；关掉后只在界面存活期间工作，切后台可能被回收 |
+| 电池优化 | 设置 → 后台运行 → 加入白名单（走 `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`），减少 Doze 掐轮次 |
+| 想彻底停 | 通知栏那条 Moss 通知上的「停止服务」，或用设置里的开关 |
+
+实现上：服务在 `BridgeService`，前台类型是 `connectedDevice`（有附近设备权限时）或 `specialUse`（没给蓝牙权限时的待机模式）；只绑定不启动的旧行为已经去掉，因为那种模式下界面一被回收服务就散。
+
+各家 ROM 的省电策略不统一：小米 / OPPO / vivo 这类还需要在系统设置里额外允许「自启动」「后台运行」，否则服务仍可能被清理。
 
 ## 构建
 

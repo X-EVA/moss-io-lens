@@ -65,6 +65,8 @@ internal data class CompanionState(
     val notificationReadStatus: String = "等待通知监听服务",
     val notificationSnapshotAt: Long = 0,
     val notificationReadPhase: NotificationReadPhase = NotificationReadPhase.DISCONNECTED,
+    /** 前台常驻服务是否在跑：关掉后 Agent / MCP 只在界面活着时有效。 */
+    val serviceForeground: Boolean = false,
 )
 
 internal class AppModel(application: Application) : AndroidViewModel(application) {
@@ -120,6 +122,38 @@ internal class AppModel(application: Application) : AndroidViewModel(application
         private set
 
     var switchingApps by mutableStateOf(false)
+
+    /** 后台常驻开关：默认开。开着时一进 App 就把服务立成前台服务，划掉任务卡也不会把 Agent 带走。 */
+    var alwaysOn by mutableStateOf(settings.read().optBoolean("alwaysOn", true))
+        private set
+
+    /** 系统是否已把本 App 排除在电池优化之外（Doze 白名单）。 */
+    var batteryExempt by mutableStateOf(false)
+        private set
+
+    fun setAlwaysOnMode(enabled: Boolean) {
+        alwaysOn = enabled
+        settings.save(settings.read().put("alwaysOn", enabled))
+        if (enabled) BridgeService.ensureRunning(context) else BridgeService.stopRunning(context)
+        main.postDelayed({ refresh() }, 300)
+    }
+
+    fun refreshBatteryState() {
+        batteryExempt = context.getSystemService(android.os.PowerManager::class.java)
+            ?.isIgnoringBatteryOptimizations(context.packageName) == true
+    }
+
+    /** 申请电池优化白名单；没有直弹窗的机型退回「电池优化」列表页。 */
+    fun requestIgnoreBatteryOptimizations() {
+        val direct = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+            .setData(android.net.Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val list = Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(direct) }
+            .onFailure { runCatching { context.startActivity(list) } }
+        main.postDelayed({ refreshBatteryState() }, 1_500)
+    }
 
     var phoneDraft by mutableStateOf("")
     var selectedContact by mutableStateOf<SelectedContact?>(null)
@@ -182,6 +216,9 @@ internal class AppModel(application: Application) : AndroidViewModel(application
                 Context.BIND_AUTO_CREATE,
             )
         if (!bound) error = "暂时无法启动连接服务，请重新打开应用"
+        refreshBatteryState()
+        // 常驻：一进 App 就把服务启动成前台服务，之后界面被回收 / 任务被划掉都不影响 Agent。
+        if (alwaysOn) BridgeService.ensureRunning(context)
     }
 
     fun attempt(action: () -> Unit) {
@@ -291,6 +328,7 @@ internal class AppModel(application: Application) : AndroidViewModel(application
                 notificationReadStatus = s.navigation.listenerState.detail,
                 notificationSnapshotAt = s.navigation.lastSnapshotAt,
                 notificationReadPhase = s.navigation.listenerState.phase,
+                serviceForeground = s.isForegroundRunning,
             )
     }
 
