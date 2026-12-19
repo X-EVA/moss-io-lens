@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.provider.ContactsContract
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -119,10 +120,32 @@ internal class MainActivity : ComponentActivity() {
                     delay(820)
                     showLaunch = false
                 }
+                // 整屏浮层的统一返回兜底：只要有浮层开着，滑屏返回 / 返回键只关浮层，
+                // 不能把 Activity 结束掉退回桌面。内层页面自己的 BackHandler 会先接管。
+                BackHandler(enabled = openToolId != null || showDeviceSettings || showModules) {
+                    when {
+                        openToolId != null -> openToolId = null
+                        showDeviceSettings -> showDeviceSettings = false
+                        showModules -> showModules = false
+                    }
+                }
+                // 再兜一层：停在助手 / 记忆 / 设置页时，返回先回默认的「眼镜」页，而不是直接退出 App。
+                // 只有已经在眼镜页（且没有浮层）时才允许真的退出。
+                BackHandler(
+                    enabled = openToolId == null && !showDeviceSettings && !showModules &&
+                        shellTab.value != com.openrayneo.android.newui.shell.MonetTab.GLASSES,
+                ) { shellTab.value = com.openrayneo.android.newui.shell.MonetTab.GLASSES }
                 Box(Modifier.fillMaxSize()) {
                 if (showModules) {
                     // 模块页仍是一屏完整列表：宫格只放高频的四格，长尾全在这里。
-                    com.openrayneo.android.newui.ModulesScreen(model) { showModules = false }
+                    com.openrayneo.android.newui.ModulesScreen(
+                        model,
+                        onOpenMemory = {
+                            showModules = false
+                            shellTab.value = com.openrayneo.android.newui.shell.MonetTab.MEMORY
+                        },
+                        onBack = { showModules = false },
+                    )
                 } else if (showDeviceSettings) {
                     com.openrayneo.android.newui.DeviceSettingsScreen(model) { showDeviceSettings = false }
                 } else if (openToolId != null) {

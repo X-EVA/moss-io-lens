@@ -4,6 +4,7 @@ package com.openrayneo.android.newui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -46,6 +47,8 @@ internal fun CapabilityScreen(model: com.openrayneo.android.AppModel, onBack: ()
     var busy by remember { mutableStateOf("") }
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    // 整屏浮层：滑屏返回 / 返回键必须回上一级，不能把 Activity 干掉。
+    BackHandler(onBack = onBack)
 
     fun run(name: String, label: String, args: JSONObject = JSONObject()) {
         if (busy.isNotBlank()) return

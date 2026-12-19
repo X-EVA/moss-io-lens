@@ -3,6 +3,7 @@
 package com.openrayneo.android.newui
 
 import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -522,7 +523,7 @@ private class ModuleEntry(
 )
 
 @Composable
-internal fun ModulesScreen(model: com.openrayneo.android.AppModel, onOpenMemory: () -> Unit) {
+internal fun ModulesScreen(model: com.openrayneo.android.AppModel, onOpenMemory: () -> Unit, onBack: () -> Unit) {
     val s = model.state
     val records = s.conversation.records
     val entries = listOf(
@@ -537,6 +538,8 @@ internal fun ModulesScreen(model: com.openrayneo.android.AppModel, onOpenMemory:
         ModuleEntry("邮件", "固件首页自带 mail 卡片，待接", Icons.Outlined.MailOutline, false, null),
         ModuleEntry("其他设备", "留给家电控制的模块位", Icons.Outlined.Home, false, null),
     )
+    // 整屏浮层：滑屏返回 / 返回键回上一级，别退回桌面。
+    BackHandler(onBack = onBack)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Column(Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
