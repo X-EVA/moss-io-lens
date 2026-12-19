@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "OpenRayneoAndroid"
+rootProject.name = "MossAndroid"
 include(":app")

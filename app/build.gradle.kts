@@ -5,22 +5,23 @@ plugins {
 }
 
 android {
-    namespace = "com.openrayneo.android"
+    namespace = "com.moss.lens"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.openrayneo.android"
+        applicationId = "com.moss.lens"
         minSdk = 33
         targetSdk = 36
-        versionCode = 47
-        versionName = "1.6.2"
+        versionCode = 50
+        versionName = "2.0.0"
         ndk { abiFilters += providers.gradleProperty("openrayneo.abis").orElse("arm64-v8a").get().split(',') }
     }
     buildTypes {
         getByName("debug") {
-            // OpenLens 独立产品包：与探针 (.probe) 并存，不互相覆盖
-            applicationIdSuffix = ".lens"
+            // 2.0 起包名从 com.openrayneo.android 改成 com.moss.lens，与 1.x 老包并存、互不覆盖。
+            // 老包数据目录（SharedPreferences / 记忆 / 录音）不互通，装 2.0 等于全新安装。
+            applicationIdSuffix = ".debug"
             versionNameSuffix = "-moss"
         }
         getByName("release") {

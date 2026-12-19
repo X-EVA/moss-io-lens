@@ -136,7 +136,7 @@ m.call("music_control", action="next")   # play / pause / toggle / next / prev
 
 ```python
 m.call("firmware_version")     # 官方 0x09 版本 + 本应用版本 + Moss 扩展状态
-path = "/sdcard/Android/data/com.openrayneo.android.lens/files/firmware.zip"
+path = "/sdcard/Android/data/com.moss.lens.debug/files/firmware.zip"
 probe = m.call("firmware_probe", path=path)
 if probe["stage"] != "ready":
     raise RuntimeError(probe.get("error") or "固件包未通过预检")
