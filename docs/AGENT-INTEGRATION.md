@@ -136,8 +136,12 @@ m.call("music_control", action="next")   # play / pause / toggle / next / prev
 
 ```python
 m.call("firmware_version")     # 官方 0x09 版本 + 本应用版本 + Moss 扩展状态
-m.call("firmware_probe", path="/sdcard/Android/data/com.openrayneo.android.lens/files/firmware.zip")
-m.call("firmware_push", path="...")        # 十几分钟、不可中断，先确认用户在场
+path = "/sdcard/Android/data/com.openrayneo.android.lens/files/firmware.zip"
+probe = m.call("firmware_probe", path=path)
+if probe["stage"] != "ready":
+    raise RuntimeError(probe.get("error") or "固件包未通过预检")
+# 用户核对包来源和实际版本号并明确同意后，才可执行下面的推送。
+# m.call("firmware_push", path=path, version=target_version, sha256=probe["sha256"])
 m.call("firmware_status")
 ```
 

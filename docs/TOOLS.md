@@ -13,12 +13,12 @@
 | `weather_now` | 按手机当前定位读实时天气：温度、天气描述、位置（Open-Meteo，不需要选城市也不需要连眼镜） | `` | — |
 | `weather_pin` | 把某个城市设为天气城市并推到眼镜首页：取数、缓存、开启自动刷新（需要眼镜完整连接） | `city`* | FULL |
 | `weather_push` | 把已缓存的天气卡重推到眼镜首页（需要眼镜完整连接） | `` | FULL |
-| `firmware_push` | 把指定 zip 固件包推到眼镜升级。path 省略时用应用外部目录下的 firmware.zip。会传十几分钟且不可中断，需眼镜完整连接 | `path` `version` `manifest_field` `slice_mode` `package_type` | FULL |
-| `firmware_status` | 查询固件升级进度：stage（preparing/checkingSpace/transferring/installing/completed/failed）、progress、已传字节、错误 | `` | FULL |
+| `firmware_push` | 推送固件。默认读取应用外部目录下的 firmware.zip。内置包自动识别版本，其他包需提供 version。可传预检返回的 sha256 锁定包内容 | `path` `version` `sha256` `manifest_field` `slice_mode` `package_type` | FULL |
+| `firmware_status` | 查询进度。installing 表示等待重启，verifying 表示重连后核对版本，completed 表示系统版本和校验状态已确认 | `` | — |
 | `firmware_version` | 向眼镜查当前固件版本（0x09 type1），返回 OsVersion、应用版本与 Moss 扩展状态 | `` | FULL |
 | `moss_firmware` | 检测 Moss 固件扩展（0xF0 0x7E）：返回自定义版本、协议版本与能力位；需眼镜完整连接 | `` | FULL |
-| `firmware_cancel` | 取消正在进行的固件升级（眼镜侧可能仍停在传输页） | `` | FULL |
-| `firmware_probe` | 只解压校验固件包（结构/清单/大小），不发任何帧、不需要连眼镜；上机前先跑一次 | `path` | — |
+| `firmware_cancel` | 停止本地会话。进入安装后仅停止等待确认，无法取消眼镜上的安装 | `` | — |
+| `firmware_probe` | 校验包结构、清单、大小和逐项 MD5，返回整包 sha256，不发送任何帧 | `path` | — |
 | `device_state` | 读取眼镜连接状态、当前显示页与导航/歌词快照 | `` | — |
 | `display_line` | 在眼镜镜屏推送一行文本（走本应用显示仲裁器） | `text`* | FULL |
 | `display_status` | 查询镜屏页是否打开、处于哪个页面 | `` | FULL |
@@ -45,6 +45,6 @@
 
 ## 条件速查
 
-- 需要连接（FULL）：display_line、display_status、weather_pin、weather_push、firmware_push、firmware_status、firmware_version、firmware_cancel、moss_firmware
-- 未连接也能跑：display_preview、display_frame、firmware_probe，以及其余全部本地工具
+- 需要连接（FULL）：display_line、display_status、weather_pin、weather_push、firmware_push、firmware_version、moss_firmware
+- 未连接也能跑：display_preview、display_frame、firmware_probe、firmware_status、firmware_cancel，以及其余全部本地工具
 - 只读可轮询：device_state、nav_current、lyrics_current、music_current、display_status、firmware_status、reminder_status、notify_recent、todo_local_list

@@ -28,6 +28,9 @@ Licensed under the Apache License, Version 2.0 (see LICENSE)
   （早期版本曾内置 rayneo-io.glb 与离线烘焙的 WebP 动画，演示效果不佳且白占算力，
     已连同 Filament 依赖一起移除。）
 
+固件
+  firmware/ 与应用 assets 中的自建 OTA 包包含厂商固件二进制。
+  相关权利归原权利人，项目的 Apache-2.0 许可不适用于这些镜像。详见 firmware/README.md。
+
 不在本仓库内的内容
-  官方固件包、官方 APK、用户录音与转写、任何 API Key 或签名材料。
-  仓库中的固件工具只做传输与校验，不包含厂商固件二进制。
+  官方 APK、用户录音与转写、任何 API Key 或签名材料。
