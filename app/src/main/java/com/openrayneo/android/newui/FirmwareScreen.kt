@@ -27,6 +27,7 @@ import com.openrayneo.android.newui.kit.QuietPill
 import com.openrayneo.android.newui.kit.SubPageHeader
 import com.openrayneo.android.AppModel
 import com.openrayneo.android.BuildConfig
+import com.openrayneo.android.BuiltinFirmware
 import com.openrayneo.android.LinkPhase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -54,8 +55,22 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
     val moss = model.state.mossFirmware
 
     val target = File(ctx.getExternalFilesDir(null), "firmware.zip")
-    var archive by remember { mutableStateOf(if (target.isFile) target else null) }
-    var archiveName by remember { mutableStateOf(if (target.isFile) "firmware.zip（上次选的包）" else "") }
+    var archive by remember { mutableStateOf(if (target.isFile && looksLikeOta(target)) target else null) }
+    var archiveName by remember {
+        mutableStateOf(
+            if (target.isFile && looksLikeOta(target)) {
+                if (target.length() == BuiltinFirmware.SIZE) "内置包 ${BuiltinFirmware.VERSION}" else "firmware.zip（上次选的包）"
+            } else "",
+        )
+    }
+    var source by remember {
+        mutableStateOf(
+            if (target.isFile && looksLikeOta(target)) {
+                if (target.length() == BuiltinFirmware.SIZE) "builtin" else "file"
+            } else "",
+        )
+    }
+    var builtinReady by remember { mutableStateOf(target.isFile && target.length() == BuiltinFirmware.SIZE) }
     var version by remember { mutableStateOf("1.0.8.13") }
     var status by remember { mutableStateOf(JSONObject()) }
     var note by remember { mutableStateOf("") }
@@ -84,8 +99,31 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                 copied = it
                 archive = target
                 archiveName = uri.lastPathSegment?.substringAfterLast('/') ?: "firmware.zip"
+                source = "file"
+                builtinReady = it == BuiltinFirmware.SIZE
                 note = "已导入 ${archiveName.ifBlank { "固件包" }}，${sizeText(it)}"
             }.onFailure { note = "导入失败：${it.message}" }
+        }
+    }
+
+    // 内置包：APK 里就带一份，点一下解到应用私有目录，后续预检/推送与手动选包同一条路径。
+    fun useBuiltin() {
+        if (busy.isNotBlank()) return
+        busy = "解出内置包"
+        note = "正在解出内置包…"
+        scope.launch {
+            val res = runCatching {
+                withContext(Dispatchers.IO) { BuiltinFirmware.ensure(ctx, target) }
+            }
+            busy = ""
+            res.onSuccess { file ->
+                archive = file
+                archiveName = "内置包 ${BuiltinFirmware.VERSION}"
+                source = "builtin"
+                builtinReady = true
+                version = BuiltinFirmware.VERSION
+                note = "已解出内置包 ${sizeText(file.length())} · SHA-256 ${BuiltinFirmware.shortSha()}…"
+            }.onFailure { note = "内置包解不出来：${it.message}" }
         }
     }
 
@@ -151,6 +189,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                 "本项目的自建固件没有在真机上验证过一次，只在 Renode 台架上跑通过最小握手。刷它等于自己当第一个测试者。",
                 "刷入非官方固件后，官方保修可能不再受理，且雷鸟没有公开的回滚通道。原厂包能不能刷回去，本项目不保证。",
                 "固件协议是从 1.0.8.13 逆向来的，官方一次 OTA 就可能让它全部失效；失效后的报错可能看起来像硬件故障。",
+                "随 App 分发的内置包是同一份自建固件：它只省掉「找包」这一步，风险与本页声明完全相同，不是官方包。",
                 "点下“确认推送”之后，设备损坏、数据丢失、保修失效以及由此产生的任何后果，全部由你自己承担，与本项目作者无关。",
             ).forEach { line ->
                 Row(Modifier.padding(vertical = 3.dp)) {
@@ -202,17 +241,55 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
         LensCard {
             Text("固件包", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
+            // 随 App 分发的自建包：不用去别处找包，但它同样没在真机验证过。
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(LensColors.Accent.copy(alpha = 0.08f))
+                    .border(1.dp, LensColors.Accent.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+            ) {
+                Text("内置 ${BuiltinFirmware.LABEL}（随 App 分发）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text(
+                    "${sizeText(BuiltinFirmware.SIZE)} · SHA-256 ${BuiltinFirmware.shortSha()}… · 原厂 1.0.8.13 + Moss 扩展",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LensColors.TextFaint,
+                )
+                Text(
+                    "内置只是省了找包这一步：它是自建包，同样没有真机验证，刷坏的风险一分不少。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LensColors.Warning,
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { useBuiltin() }, enabled = busy.isBlank()) {
+                        Text(
+                            when {
+                                busy == "解出内置包" -> "解包中…"
+                                source == "builtin" -> "重新解出内置包"
+                                builtinReady -> "用内置包（已在私有目录）"
+                                else -> "使用内置包"
+                            },
+                            color = LensColors.Accent,
+                        )
+                    }
+                    if (source == "builtin") {
+                        Text("当前就是内置包", style = MaterialTheme.typography.labelSmall, color = LensColors.Success)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
             if (archive != null) {
                 Text(archiveName.ifBlank { "firmware.zip" }, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "${sizeText(archive!!.length())} · ${archive!!.absolutePath.replace("/storage/emulated/0/Android/data/", "…/")}",
+                    "${sizeText(archive!!.length())} · " + if (source == "builtin") "内置包已解到私有目录" else archive!!.absolutePath.replace("/storage/emulated/0/Android/data/", "…/"),
                     style = MaterialTheme.typography.labelSmall,
                     color = LensColors.TextFaint,
                 )
             } else {
                 Text("还没有选包", style = MaterialTheme.typography.bodyMedium, color = LensColors.TextMuted)
                 Text(
-                    "选官方或自建的 Strix OS zip（里面要有 OtaFileInfo.json），会复制到应用私有目录再传。",
+                    "点上面的「使用内置包」，或者选官方/自建的 Strix OS zip（里面要有 OtaFileInfo.json），会复制到应用私有目录再传。",
                     style = MaterialTheme.typography.labelSmall,
                     color = LensColors.TextFaint,
                 )
@@ -220,12 +297,12 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 TextButton(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, enabled = busy.isBlank() || busy == "导入固件包") {
-                    Text(if (busy == "导入固件包") "导入中…" else "选择固件包", color = LensColors.Accent)
+                    Text(if (busy == "导入固件包") "导入中…" else "选择其他固件包", color = LensColors.Accent)
                 }
                 if (archive != null) {
                     TextButton(onClick = {
                         runCatching { target.delete() }
-                        archive = null; archiveName = ""; note = "已清空固件包"
+                        archive = null; archiveName = ""; source = ""; builtinReady = false; note = "已清空固件包"
                     }, enabled = busy.isBlank()) { Text("清空", color = LensColors.TextMuted) }
                 }
             }
@@ -303,6 +380,14 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                         "你即将把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archive?.length() ?: copied)}）推到眼镜，版本号写 $version。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (source == "builtin") {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "本次用的是 App 内置的自建包：原厂 1.0.8.13 打上 Moss 扩展，SHA-256 ${BuiltinFirmware.shortSha()}…。带包不等于安全，它同样没有真机验证。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LensColors.Warning,
+                        )
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "这不可逆：传输出错可能让眼镜停在传输页甚至无法开机；官方保修可能因此失效；本项目没有真机验证过这套流程，也不能保证刷得回去。",
@@ -340,6 +425,13 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
         )
     }
 }
+
+/** 残留的 firmware.zip 只有当它真的是一份 OTA 包（根上有 OtaFileInfo.json）时才认。 */
+private fun looksLikeOta(file: File): Boolean = runCatching {
+    java.util.zip.ZipFile(file).use { zip ->
+        zip.entries().asSequence().any { File(it.name).name == "OtaFileInfo.json" }
+    }
+}.getOrDefault(false)
 
 private fun sizeText(bytes: Long): String = when {
     bytes <= 0 -> "0 B"

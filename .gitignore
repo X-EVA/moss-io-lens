@@ -41,3 +41,6 @@ ui*.xml
 
 # local UI screenshots (kept in the workspace, not the repo)
 build_shots/
+
+# 本地暂存的固件包（源在 vm 的台架目录）
+firmware-bundle/
