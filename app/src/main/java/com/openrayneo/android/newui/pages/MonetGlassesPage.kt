@@ -19,7 +19,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.MenuBook
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Navigation
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Map
@@ -386,8 +392,8 @@ internal fun MonetGlassesPage(
         Spacer(Modifier.height(20.dp))
         Box(Modifier.padding(horizontal = 16.dp)) {
             Column {
-                SectionHeader("模块", "只放进已经能跑的东西；还没通的排在「更多」里")
-                ModuleGrid(onOpenDeviceSettings = onOpenDeviceSettings, onOpenModules = onOpenModules)
+                SectionHeader("模块", "八格固定；固件侧还没接的会标「待接」")
+                ModuleGrid(model = model, onOpenModules = onOpenModules)
             }
         }
 
@@ -410,47 +416,127 @@ internal fun MonetGlassesPage(
     }
 }
 
-private data class ModuleEntry(val icon: ImageVector, val label: String)
+private data class ModuleEntry(
+    val icon: ImageVector,
+    val label: String,
+    /** 已接通的工具名，走和 MCP 同一条 [com.openrayneo.android.BridgeService.runTool]；null 表示固件侧还没接。 */
+    val tool: String? = null,
+)
 
 /**
- * Eight entries, no more: a grid you have to scan is worse than a list. Anything not wired to a real
- * capability sits in「更多」rather than pretending to be a button.
+ * 八格，且只有这八格：导航 / 全天智记 / AI笔记 / 录音 / 实时翻译 / 天气 / 通知 / 音乐。
+ *
+ * 这份名单是冻结的（Phase1 #22），不是随手挑的：提词器相关的一切都不许出现在这里——那条线
+ * 一碰就会牵到固件里不该动的东西；日程、邮件归「更多模块」，不在 HUD 入口里跟这八项抢位置。
+ *
+ * 名单冻结不等于八项全通。已接的项点一下就走真实工具（和 MCP 同一个 runTool），没接的项
+ * 标「待接」并把人送去「更多模块」看它到底缺什么——比做一个点了没反应的假按钮诚实。
  */
 @Composable
-private fun ModuleGrid(onOpenDeviceSettings: () -> Unit, onOpenModules: () -> Unit) {
+private fun ModuleGrid(model: AppModel, onOpenModules: () -> Unit) {
+    val p = LocalMonet.current
+    var busy by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
     val entries = listOf(
-        ModuleEntry(Icons.Outlined.Subtitles, "提词"),
-        ModuleEntry(Icons.Outlined.Translate, "翻译"),
-        ModuleEntry(Icons.Outlined.Map, "导览"),
-        ModuleEntry(Icons.Outlined.PhotoCamera, "相机"),
-        ModuleEntry(Icons.Outlined.MusicNote, "音乐"),
-        ModuleEntry(Icons.Outlined.CalendarMonth, "日程"),
-        ModuleEntry(Icons.Outlined.Tune, "设备"),
-        ModuleEntry(Icons.Outlined.MoreHoriz, "更多"),
+        ModuleEntry(Icons.Outlined.Navigation, "导航", "nav_current"),
+        ModuleEntry(Icons.Outlined.AutoAwesome, "全天智记"),
+        ModuleEntry(Icons.Outlined.MenuBook, "AI笔记"),
+        ModuleEntry(Icons.Outlined.Mic, "录音"),
+        ModuleEntry(Icons.Outlined.Translate, "实时翻译"),
+        ModuleEntry(Icons.Outlined.WbSunny, "天气", "weather_now"),
+        ModuleEntry(Icons.Outlined.NotificationsActive, "通知", "notify_recent"),
+        ModuleEntry(Icons.Outlined.MusicNote, "音乐", "lyrics_current"),
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        entries.chunked(4).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { entry ->
-                    ModuleTile(
-                        entry,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            when (entry.label) {
-                                "设备" -> onOpenDeviceSettings()
-                                else -> onOpenModules()
-                            }
-                        },
-                    )
+
+    fun launch(entry: ModuleEntry) {
+        val tool = entry.tool ?: return onOpenModules()
+        if (busy.isNotBlank()) return
+        busy = entry.label
+        note = "正在读取${entry.label}…"
+        // 服务只在点击时碰，组合期一律不碰——冷启动时服务还没绑好，组合期取 service 会直接崩。
+        model.attempt {
+            model.service().runTool(tool, org.json.JSONObject()) { r ->
+                busy = ""
+                note = r.fold(
+                    { "${entry.label} · " + summarize(tool, it) },
+                    { "${entry.label} 失败：${it.message}" },
+                )
+            }
+        }
+    }
+
+    Column {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            entries.chunked(4).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { entry ->
+                        ModuleTile(
+                            entry,
+                            modifier = Modifier.weight(1f),
+                            onClick = { launch(entry) },
+                        )
+                    }
                 }
             }
         }
+        if (note.isNotBlank()) {
+            Text(
+                note,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (note.contains("失败")) p.warn else p.inkFaint,
+                modifier = Modifier.padding(top = 8.dp, start = 2.dp),
+            )
+        }
+    }
+}
+
+/**
+ * 工具返回的是给模型看的 JSON，直接甩到屏上等于把内部结构给用户看。这里逐个翻成人话，
+ * 没东西可说的时候就说没东西，不拿 `{}` 充数。
+ */
+private fun summarize(tool: String, r: org.json.JSONObject): String {
+    fun brief(s: String, max: Int = 40): String = if (s.length <= max) s else s.take(max) + "…"
+    return when (tool) {
+        "nav_current" -> {
+            val status = r.optString("status", "IDLE")
+            if (status.equals("IDLE", true)) "当前没有导航"
+            else listOf(
+                r.optString("action"),
+                r.optString("road"),
+                r.optString("distance"),
+            ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "导航中" }
+        }
+        "lyrics_current" -> {
+            val song = r.optString("song")
+            val line = r.optString("line")
+            when {
+                song.isBlank() && line.isBlank() -> "当前没有在放音乐"
+                line.isBlank() -> "《$song》" + r.optString("artist").let { if (it.isBlank()) "" else " · $it" }
+                else -> "《$song》" + brief(line, 24)
+            }
+        }
+        "weather_now" -> {
+            val temp = r.optDouble("temperature", Double.NaN)
+            val des = r.optString("description")
+            val loc = r.optString("location")
+            listOf(
+                if (temp.isNaN()) "" else "${temp.toInt()}${r.optString("unit", "°C")}",
+                des,
+                loc,
+            ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "没拿到天气" }
+        }
+        "notify_recent" -> {
+            val count = r.optInt("count", 0)
+            if (count == 0) "最近没有新通知" else "最近 $count 条 · " + brief(r.optString("line"), 40)
+        }
+        else -> brief(r.toString(), 80)
     }
 }
 
 @Composable
 private fun ModuleTile(entry: ModuleEntry, modifier: Modifier, onClick: () -> Unit) {
     val p = LocalMonet.current
+    val ready = entry.tool != null
     Column(
         modifier
             .clip(RoundedCornerShape(18.dp))
@@ -460,12 +546,15 @@ private fun ModuleTile(entry: ModuleEntry, modifier: Modifier, onClick: () -> Un
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(entry.icon, entry.label, tint = p.primary)
+        Icon(entry.icon, entry.label, tint = if (ready) p.primary else p.inkFaint)
         Text(
             entry.label,
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-            color = p.ink,
+            color = if (ready) p.ink else p.inkSoft,
         )
+        if (!ready) {
+            Text("待接", style = MaterialTheme.typography.labelSmall, color = p.inkFaint)
+        }
     }
 }
 /** 主操作按钮：整宽、胶囊形，一屏只允许有一个。 */

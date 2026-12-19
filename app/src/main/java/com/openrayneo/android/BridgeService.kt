@@ -1436,8 +1436,14 @@ internal class BridgeService : Service() {
             "teleprompter_seek" -> teleprompter.seek(args.optInt("pageOffset", args.getInt("offset")), args.getInt("offset"), completion)
             "display_clear" -> { check(state.session?.mode == PageMode.PROMPT && state.ownership == DisplayOwnership.APP) { "当前没有本应用拥有的实时提示页" }; clearDisplay(); completion(Result.success(JSONObject().put("queued", true))) }
             "device_read" -> requests.perform({ deviceSettings.readForTool() }, completion)
-            else -> if (name.startsWith("device_")) deviceSettings.tool(name, args, completion)
-                else content.execute(name, args, completion)
+            // 这几个是只读的「看一眼」工具，实现在 MCP 层（mcpCall）。应用内按钮（宫格、功能全景）
+            // 走的是 executeTool，以前落到 companion 的 tool() 上，得到「未实现的设备工具」。
+            // 只放只读项；firmware_* 一律不进这条路径。
+            else -> when (name) {
+                "nav_current", "lyrics_current", "music_current", "weather_now" -> mcpCall(name, args, completion)
+                else -> if (name.startsWith("device_")) deviceSettings.tool(name, args, completion)
+                    else content.execute(name, args, completion)
+            }
         }
     }
     /**
