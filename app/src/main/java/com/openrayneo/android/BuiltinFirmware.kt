@@ -4,6 +4,8 @@ package com.openrayneo.android
 
 import android.content.Context
 import java.io.File
+import java.io.InputStream
+import java.util.zip.ZipFile
 import java.security.MessageDigest
 
 /**
@@ -34,27 +36,34 @@ object BuiltinFirmware {
 
     fun shortSha(): String = SHA256.take(12)
 
-    /**
-     * 确保内置包已经解到 [dest]。已经解过且大小一致就复用，避免每次点都抄 10 MB。
-     * 只能在线程外（IO）调用。
-     */
+    /** 用于来源显示和确认时绑定文件内容。只能在 IO 线程执行。 */
+    internal fun identify(file: File): String {
+        ZipFile(file).use { zip ->
+            require(zip.entries().asSequence().any {
+                !it.isDirectory && it.name.substringAfterLast('/') == OtaPackage.MANIFEST
+            }) { "包内没有 ${OtaPackage.MANIFEST}" }
+        }
+        return sha256(file)
+    }
+
     fun ensure(context: Context, dest: File): File {
-        if (dest.isFile && dest.length() == SIZE) return dest
-        dest.parentFile?.mkdirs()
-        val tmp = File(dest.parentFile, dest.name + ".part")
-        context.assets.open(ASSET).use { input ->
-            tmp.outputStream().use { out -> input.copyTo(out) }
-        }
-        if (tmp.length() != SIZE) {
-            tmp.delete()
-            error("内置包解出来是 ${tmp.length()} B，不是 $SIZE B，APK 可能被裁过")
-        }
-        if (dest.isFile) dest.delete()
-        if (!tmp.renameTo(dest)) {
-            tmp.copyTo(dest, overwrite = true)
-            tmp.delete()
-        }
+        if (dest.isFile && dest.length() == SIZE && sha256(dest) == SHA256) return dest
+        context.assets.open(ASSET).use { replace(dest, it, builtin = true) }
         return dest
+    }
+
+    /** 在目标目录写临时文件，验证成功后再原子替换，失败保留之前的选择。 */
+    internal fun replace(dest: File, input: InputStream, builtin: Boolean = false): String {
+        val tmp = File.createTempFile("firmware-", ".part", dest.parentFile)
+        try {
+            tmp.outputStream().use { OtaPackage.copyArchive(input, it) }
+            val hash = identify(tmp)
+            require(!builtin || (tmp.length() == SIZE && hash == SHA256)) { "内置包大小或 SHA-256 校验失败" }
+            check(tmp.renameTo(dest)) { "无法保存固件包" }
+            return hash
+        } finally {
+            tmp.delete()
+        }
     }
 
     /** 校验解出来的包和内置常量是否一致；不一致说明包被换过。 */

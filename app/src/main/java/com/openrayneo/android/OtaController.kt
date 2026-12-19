@@ -2,12 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.openrayneo.android
 
-import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
-import java.util.zip.ZipFile
 
 /**
  * 固件升级（0x09 MARS_FOTA）客户端。
@@ -30,15 +39,29 @@ import java.util.zip.ZipFile
  *   一个分片都不请求，直接进安装。
  */
 internal class OtaController(
-    private val context: Context,
+    private val cacheDir: File,
+    private val logFile: File?,
     private val sendFrame: (ByteArray, (Result<Unit>) -> Unit) -> Unit,
     private val logSink: (String) -> Unit,
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main.immediate),
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    // 会话状态只在主线程修改。取消不能立即打断文件 IO，串行使用同一缓存目录。
+    private val preparationLock = Mutex()
+    private var preparing: Job? = null
+    private var watchdog: Job? = null
+    private var verify: Job? = null
+    private var generation = 0
+    private var device: String? = null
+    private var zipMd5: String? = null
+    private var archiveSha256: String? = null
+    private var probeResult: ((JSONObject) -> Unit)? = null
+
     /** 同时写一份到 external files 的 ota.log：vivo 的 logcat 缓冲太短，排查时经常抓不到。 */
     private fun log(line: String) {
         logSink(line)
         runCatching {
-            val f = File(context.getExternalFilesDir(null), "ota.log")
+            val f = logFile ?: return
             if (f.length() > 400_000) f.delete()
             f.appendText(line + "\n")
         }
@@ -84,8 +107,7 @@ internal class OtaController(
     private var manifestAsData = false
     /**
      * "hold" = 收到 type7 只记录不发字节，用来判断固件是否已接受这次会话。
-     * 请求分片不等于写入 flash（它要拿齐全部文件、校验完 MD5 才进 GOTO_INSTALL），
-     * 所以 hold 模式下探测是安全的。
+     * 此时已经进入传输会话，不能代替本地只读预检。
      */
     private var sliceMode = "send"
     /**
@@ -97,77 +119,75 @@ internal class OtaController(
 
     /** 下一步等哪个 type 的应答。0 表示不设预期。 */
     @Volatile private var awaitType = 0
-    @Volatile private var watchToken = 0
 
     var archivePath: String = ""
 
-    fun start(archive: File, targetVersion: String, dryRun: Boolean = false, manifestAsData: Boolean = false, sliceMode: String = "send", packageType: String = "files") {
-        if (running) { log("固件升级已在进行中"); return }
-        error = null; progress = 0; installSeen = false; sentBytes = 0; stage = "preparing"; running = true
+    fun start(
+        archive: File, targetVersion: String, dryRun: Boolean = false, manifestAsData: Boolean = false,
+        sliceMode: String = "send", packageType: String = "files", expectedSha256: String? = null,
+        deviceAddress: String? = null, onProbe: ((JSONObject) -> Unit)? = null,
+    ): Boolean {
+        if (running) return false
+        val session = ++generation
+        probeResult = onProbe
+        error = null
+        progress = 0
+        installSeen = false
+        sentBytes = 0
+        archiveBytes = 0
+        archiveSha256 = null
+        totalBytes = 0
+        detail = ""
+        currentVersion = ""
+        stage = "preparing"
+        running = true
         awaitType = 0
         archivePath = archive.absolutePath
         version = bare(targetVersion)
+        device = deviceAddress
         this.dryRun = dryRun
         this.manifestAsData = manifestAsData
         this.sliceMode = sliceMode
         this.packageType = packageType
-        Thread({
-            try { prepare(archive) } catch (t: Throwable) {
-                error = "准备阶段失败：${t.message}"; stage = "failed"; running = false
-                log("固件升级准备失败：${t.message}")
+        val requestedVersion = version
+        preparing = scope.launch {
+            try {
+                val pkg = withContext(io) {
+                    preparationLock.withLock {
+                        val root = File(cacheDir, "ota")
+                        check(root.deleteRecursively() && root.mkdirs()) { "无法创建固件缓存" }
+                        OtaPackage.prepare(archive, root, requestedVersion, packageType == "zip", expectedSha256, dryRun)
+                    }
+                }
+                if (session == generation && running) prepared(pkg)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                if (session == generation) fail("准备阶段失败：${e.message}")
             }
-        }, "ota-prepare").start()
+        }
+        return true
     }
 
-    private fun prepare(archive: File) {
-        if (!archive.isFile) { error = "找不到固件包：${archive.path}"; stage = "failed"; running = false; return }
-        archiveBytes = archive.length()
-        val root = File(context.cacheDir, "ota").apply { deleteRecursively(); mkdirs() }
-        ZipFile(archive).use { zip ->
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                if (entry.isDirectory) continue
-                val name = File(entry.name).name
-                if (name.isBlank()) continue
-                val out = File(root, name)
-                zip.getInputStream(entry).use { input -> out.outputStream().use { input.copyTo(it) } }
-            }
-        }
-        val manifest = File(root, "OtaFileInfo.json")
-        if (!manifest.isFile) { error = "固件包缺少 OtaFileInfo.json"; stage = "failed"; running = false; return }
-        manifestRaw = manifest.readBytes()
-        val text = String(manifestRaw, Charsets.UTF_8).removePrefix("\uFEFF")
-        val array = JSONArray(text)
-        val list = ArrayList<JSONObject>(array.length())
-        for (i in 0 until array.length()) list += array.getJSONObject(i)
-        items = list
-        files = list.associate { it.getString("Name") to File(root, it.getString("Name")) }
-        sizes = list.associate { it.getString("Name") to it.getInt("Size") }
+    private fun prepared(pkg: OtaPackage) {
+        archiveBytes = pkg.archiveSize
+        archiveSha256 = pkg.sha256
+        manifestRaw = pkg.manifest
+        items = pkg.items
+        files = pkg.files
+        sizes = files.mapValues { it.value.length().toInt() }
+        zipMd5 = pkg.zipMd5
+        version = pkg.version
         totalBytes = sizes.values.sumOf { it.toLong() }
-        if (packageType == "zip") {
-            // typed ZIP：整包当唯一一个文件传，眼镜自己解压安装，绕开逐项 BurnMode 校验。
-            val zipName = archive.name
-            files = mapOf(zipName to archive)
-            sizes = mapOf(zipName to archiveBytes.toInt())
-            totalBytes = archiveBytes
-        }
-        val missing = files.filter { (name, file) -> !file.isFile || file.length() != (sizes[name]?.toLong() ?: -1L) }
-        if (missing.isNotEmpty()) {
-            error = "固件包文件缺失或大小不符：${missing.keys.take(3).joinToString()}"
-            stage = "failed"; running = false; return
-        }
-        detail = if (packageType == "zip") "ZIP 直装 · ${archive.name} · $archiveBytes B · 目标 $version"
-        else "${items.size} 个文件 · ${totalBytes} B · 目标 $version · zip $archiveBytes B"
+        detail = if (packageType == "zip") "ZIP 直装 · ${files.keys.single()} · $archiveBytes B · 目标 $version"
+        else "${items.size} 个文件 · ${totalBytes} B · 目标 ${version.ifBlank { "未指定" }} · zip $archiveBytes B"
         if (dryRun) {
-            stage = "ready"; running = false
-            log("固件包演练通过：$detail")
+            finish("ready")
+            log("固件包本地校验通过：$detail")
             return
         }
+        runCatching { logFile?.delete() }
         log("固件升级开始：$detail")
-        runCatching { File(context.getExternalFilesDir(null), "ota.log").delete() }
-        log("==== OTA session start ====")
-        // preflight 全部只读；任一项不过就停手，不提交任何东西。
         step(1)
     }
 
@@ -185,11 +205,57 @@ internal class OtaController(
     }
 
     private fun armWatchdog(type: Int, seconds: Int) {
-        val token = ++watchToken
-        Thread({
-            Thread.sleep(seconds * 1000L)
-            if (running && watchToken == token && awaitType == type) fail("等眼镜应答 type=$type 超时（${seconds}s）")
-        }, "ota-watch").start()
+        watchdog?.cancel()
+        if (!running) return
+        watchdog = scope.launch {
+            delay(seconds * 1000L)
+            if (running && awaitType == type) {
+                fail(if (installSeen) "未收到重启后的版本确认，安装结果未知，请重连核对" else "等眼镜应答 type=$type 超时（${seconds}s）")
+            }
+        }
+    }
+
+    fun disconnected() {
+        if (!running || dryRun) return
+        generation++
+        if (stage == "preparing") preparing?.cancel()
+        if (!installSeen) {
+            fail("传输完成前连接中断，请检查眼镜状态", notifyDevice = false)
+            return
+        }
+        verify?.cancel()
+        awaitType = 0
+        stage = "installing"
+        armWatchdog(0, 240)
+    }
+
+    fun connected(address: String?) {
+        if (!running || !installSeen || stage != "installing") return
+        if (address.isNullOrBlank() || !address.equals(device, ignoreCase = true)) {
+            fail("重连设备与升级前不一致，无法确认安装结果")
+            return
+        }
+        stage = "verifying"
+        awaitType = 1
+        armWatchdog(1, 240)
+        verify = scope.launch {
+            while (running && stage == "verifying") {
+                send(1, null)
+                delay(5_000)
+            }
+        }
+    }
+
+    private fun onInstalledVersion(json: JSONObject?) {
+        currentVersion = json?.optString("OsVersion").orEmpty()
+        if (json?.optBoolean("OtaValidationConfirmed") != true ||
+            json.optString("OtaValidationState").ifBlank { "idle" } != "idle") return
+        if (bare(currentVersion) != version) {
+            fail("重启后版本不符：眼镜为 $currentVersion，目标为 $version")
+            return
+        }
+        finish("completed")
+        log("眼镜已确认系统版本 $currentVersion")
     }
 
     /** 由 BridgeService 在 SPP 收到 0x09 帧时调用。 */
@@ -200,45 +266,59 @@ internal class OtaController(
         log("OTA ← type=${msg.type} ${frame.payload.size}B ${msg.json?.take(120).orEmpty()}")
         // type1 是版本回报，任何时候都记一份，给 firmware_version 用。
         if (msg.type == 1) firmware = json
-        if (!running) return
+        if (!running || dryRun || stage == "preparing") return
         when (msg.type) {
-            1 -> if (awaitType == 1 && !installSeen) onPreflightVersion(json)
+            1 -> if (awaitType == 1) {
+                if (installSeen) onInstalledVersion(json) else onPreflightVersion(json)
+            }
             2 -> if (awaitType == 2) onPreflightBattery(json)
             3 -> if (awaitType == 3) onPreflightSpace(json)
             4 -> if (awaitType == 4) onStartAck(json)
             5 -> if (awaitType == 5) onVersionRequest()
             6 -> if (awaitType == 6) onManifestRequest(json)
             7 -> if (awaitType == 7) sendChunk(json)
-            8 -> progress = json?.optInt("Progress", progress) ?: progress
-            9 -> if (awaitType >= 5) {
-                installSeen = true; stage = "installing"; progress = 100
+            8 -> if (awaitType == 7) progress = (json?.optInt("Progress", progress) ?: progress).coerceIn(0, 100)
+            9 -> if (awaitType == 7) {
+                generation++ // 重启导致的旧分片发送回调不能终止安装确认。
+                installSeen = true
+                stage = "installing"
+                progress = 100
                 log("眼镜已开始安装，等它重启后回报版本")
-                awaitType = 1; send(1, null); armWatchdog(1, 240)
+                // 同版本重刷时，旧系统也会回报相同版本。必须等断线重连。
+                awaitType = 0
+                armWatchdog(0, 240)
             }
-            10 -> fail("固件侧报错 errcode=${json?.optString("errcode")}")
+            10 -> fail("固件侧报错 errcode=${json?.optString("errcode")}", notifyDevice = false)
             11 -> if (awaitType == 11) onPreflightIdle(json)
         }
     }
 
     private fun onPreflightVersion(json: JSONObject?) {
-        val state = json?.optString("OtaValidationState").orEmpty()
-        val confirmed = json?.optBoolean("OtaValidationConfirmed") ?: true
-        currentVersion = json?.optString("OsVersion").orEmpty()
-        val types = json?.optJSONArray("PackageTypes")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+        if (json == null || (json.opt("OsVersion") as? String).isNullOrBlank()) {
+            fail("眼镜未回报系统版本")
+            return
+        }
+        val state = json.optString("OtaValidationState")
+        val confirmed = !json.has("OtaValidationConfirmed") || json.optBoolean("OtaValidationConfirmed")
+        currentVersion = json.optString("OsVersion")
+        val types = json.optJSONArray("PackageTypes")?.let { a ->
+            (0 until a.length()).map { a.optString(it) }
+        }.orEmpty()
         log("当前固件：$currentVersion，PackageTypes=$types，校验状态=$state")
         if (state.isNotBlank() && state != "idle") { fail("眼镜还在校验上一次升级（$state），重启眼镜后再来"); return }
         if (!confirmed) { fail("上一次升级尚未确认通过，重启眼镜后再来"); return }
-        if (types.isNotEmpty() && !types.contains("files")) {
-            fail("眼镜的升级通道不接受逐文件包（PackageTypes=$types）")
+        val required = if (packageType == "zip") "zip" else "files"
+        if ((json.has("PackageTypes") || required == "zip") && types.none { it.equals(required, ignoreCase = true) }) {
+            fail("眼镜的升级通道不接受 $required 包（PackageTypes=$types）")
             return
         }
         step(2)
     }
 
     private fun onPreflightBattery(json: JSONObject?) {
-        val level = json?.optInt("BatteryLevel", -1) ?: -1
+        val level = json?.optString("BatteryLevel")?.toIntOrNull() ?: -1
         log("电量 $level%")
-        if (level < 0) { fail("眼镜没有回报电量，无法确认可安全刷机"); return }
+        if (level !in 0..100) { fail("眼镜没有回报电量，无法确认可安全刷机"); return }
         if (level < 50) { fail("电量 $level% 低于 50%，先充电再刷"); return }
         step(3)
     }
@@ -279,42 +359,49 @@ internal class OtaController(
 
     private fun sendChunk(json: JSONObject?) {
         val name = json?.optString("Name").orEmpty()
-        val start = json?.optInt("Start", -1) ?: -1
-        val size = json?.optInt("Size", 0) ?: 0
-        if (sliceMode == "hold") {
-            // 固件已经开口要分片 = 它接受了这次会话（版本、清单都过了）。这里一个字节都不发。
-            stage = "accepted"; running = false; awaitType = 0
-            error = null
-            detail = "$detail · 固件已接受会话，首个请求 $name@$start+$size（hold 未发送）"
-            log("【探测结论】固件已接受本次会话：请求 $name @$start +$size。hold 模式，未发送任何字节。")
-            return
-        }
+        val start = json?.optString("Start")?.toIntOrNull() ?: -1
+        val size = json?.optString("Size")?.toIntOrNull() ?: 0
         val file = files[name]
         val total = sizes[name]
         if (file == null || total == null) { fail("眼镜请求了清单外的文件：$name"); return }
         if (start < 0 || start >= total || size <= 0 || size > CHUNK || size > total - start) {
             fail("非法分片 $name start=$start size=$size total=$total"); return
         }
+        if (sliceMode == "hold") {
+            // 固件已经开口要分片 = 它接受了这次会话（版本、清单都过了）。这里一个字节都不发。
+            finish("accepted")
+            error = null
+            detail = "$detail · 固件已接受会话，首个请求 $name@$start+$size（hold 未发送）"
+            log("【探测结论】固件已接受本次会话：请求 $name @$start +$size。hold 模式，未发送任何字节。")
+            return
+        }
         val buffer = ByteArray(size)
         try {
             RandomAccessFile(file, "r").use { it.seek(start.toLong()); it.readFully(buffer) }
         } catch (t: Throwable) { fail("读分片失败 $name@$start：${t.message}"); return }
         sentBytes += size
-        progress = (sentBytes * 100 / totalBytes.coerceAtLeast(1)).toInt()
+        progress = (sentBytes * 100 / totalBytes.coerceAtLeast(1)).coerceAtMost(100).toInt()
         send(7, JSONObject().put("Name", name).put("Start", start).put("Size", size), buffer)
         armWatchdog(7, 60)
     }
 
     /** 主动查眼镜当前固件版本：发 type1，眼镜回 `{OsVersion, PackageTypes, ...}`. */
     fun queryVersion() {
+        check(!running) { "固件操作进行中，请稍后查询" }
         firmware = null
         send(1, null)
     }
 
     fun cancel() {
         if (!running) return
-        running = false; stage = "cancelled"; awaitType = 0
-        log("固件升级已取消（眼镜可能仍停在传输页）")
+        preparing?.cancel()
+        finish("cancelled")
+        log(if (installSeen) "已停止等待版本确认，眼镜可能仍在安装" else "固件升级已取消（眼镜可能仍停在传输页）")
+    }
+
+    fun close() {
+        cancel()
+        scope.cancel()
     }
 
     fun status(): JSONObject = JSONObject()
@@ -322,21 +409,47 @@ internal class OtaController(
         .put("version", version).put("currentVersion", currentVersion)
         .put("detail", detail).put("error", error ?: "")
         .put("sent", sentBytes).put("total", totalBytes).put("zip", archiveBytes)
-        .put("awaitType", awaitType).put("archive", archivePath)
+        .put("awaitType", awaitType).put("archive", archivePath).put("sha256", archiveSha256 ?: "")
 
-    private fun fail(message: String) {
+    private fun finish(next: String) {
+        watchdog?.cancel()
+        verify?.cancel()
+        stage = next
+        awaitType = 0
+        running = false
+        val callback = probeResult
+        probeResult = null
+        callback?.invoke(status())
+    }
+
+    private fun fail(message: String, notifyDevice: Boolean = true) {
         if (!running) return
-        error = message; stage = "failed"; running = false; awaitType = 0
+        val transferring = awaitType in 4..7
+        error = message
+        finish("failed")
         log("固件升级失败：$message")
-        runCatching { send(10, JSONObject().put("errcode", message)) }
+        if (notifyDevice && transferring) runCatching { send(10, JSONObject().put("errcode", message)) }
+    }
+
+    private fun write(type: Int, payload: ByteArray) {
+        val session = generation
+        val result: (Result<Unit>) -> Unit = { r ->
+            if (session == generation && type != 10) r.onFailure {
+                if (running) fail("发送 type=$type 失败：${it.message}", notifyDevice = false)
+            }
+        }
+        try {
+            sendFrame(payload, result)
+        } catch (e: Exception) {
+            if (!running) throw e
+            result(Result.failure(e))
+        }
     }
 
     private fun send(type: Int, json: JSONObject?, data: ByteArray? = null) {
         sequence = (sequence + 1) and 0xFFFF
         if (type != 7) log("OTA → type=$type ${json?.toString()?.take(140).orEmpty()}${if (data != null) " +${data.size}B" else ""}")
-        sendFrame(otaFrame(type, json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0), data)) { r ->
-            r.onFailure { fail("发送 type=$type 失败：${it.message}") }
-        }
+        write(type, otaFrame(type, json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0), data))
     }
 
     /** 清单是 `OtaFileInfo.json` 的原始字节，固件按 field 3 的 JSON 文本解析。 */
@@ -349,9 +462,7 @@ internal class OtaController(
         if (packageType == "junk") {
             val bytes = "{}".toByteArray(Charsets.UTF_8)
             log("【探测】发送空对象包信息 ${bytes.size} B，看错误码是否仍为 5")
-            sendFrame(otaFrame(6, bytes, null)) { r ->
-                r.onFailure { fail("发送空包信息失败：${it.message}") }
-            }
+            write(6, otaFrame(6, bytes, null))
             return
         }
         if (packageType == "typed") {
@@ -371,9 +482,7 @@ internal class OtaController(
                 .put("Files", arr)
             val bytes = typed.toString().toByteArray(Charsets.UTF_8)
             log("发送 typed 包信息 ${bytes.size} B：PackageType=Files files=${arr.length()}")
-            sendFrame(otaFrame(6, bytes, null)) { r ->
-                r.onFailure { fail("发送 typed 包信息失败：${it.message}") }
-            }
+            write(6, otaFrame(6, bytes, null))
             return
         }
         if (packageType == "zip") {
@@ -384,32 +493,15 @@ internal class OtaController(
                 .put("Files", JSONArray().put(JSONObject()
                     .put("Name", zipName)
                     .put("Size", archiveBytes)
-                    .put("Md5", md5Hex(File(archivePath)))))
+                    .put("Md5", zipMd5)))
             val bytes = typed.toString().toByteArray(Charsets.UTF_8)
             log("发送 ZIP 包信息 ${bytes.size} B：$typed")
-            sendFrame(otaFrame(6, bytes, null)) { r ->
-                r.onFailure { fail("发送 ZIP 包信息失败：${it.message}") }
-            }
+            write(6, otaFrame(6, bytes, null))
             return
         }
         log("发送清单 ${manifestRaw.size} B（${if (manifestAsData) "f4" else "f3"}）")
         val bytes = if (manifestAsData) ByteArray(0) else manifestRaw
-        sendFrame(otaFrame(6, bytes, if (manifestAsData) manifestRaw else null)) { r ->
-            r.onFailure { fail("发送清单失败：${it.message}") }
-        }
-    }
-
-    private fun md5Hex(file: File): String {
-        val digest = java.security.MessageDigest.getInstance("MD5")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buffer)
-                if (n <= 0) break
-                digest.update(buffer, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        write(6, otaFrame(6, bytes, if (manifestAsData) manifestRaw else null))
     }
 
     /**

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.openrayneo.android.newui
 
-import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -54,61 +53,57 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
     val snapshot = model.state.deviceSettings
     val moss = model.state.mossFirmware
 
-    val target = File(ctx.getExternalFilesDir(null), "firmware.zip")
-    var archive by remember { mutableStateOf(if (target.isFile && looksLikeOta(target)) target else null) }
-    var archiveName by remember {
-        mutableStateOf(
-            if (target.isFile && looksLikeOta(target)) {
-                if (target.length() == BuiltinFirmware.SIZE) "内置包 ${BuiltinFirmware.VERSION}" else "firmware.zip（上次选的包）"
-            } else "",
-        )
-    }
-    var source by remember {
-        mutableStateOf(
-            if (target.isFile && looksLikeOta(target)) {
-                if (target.length() == BuiltinFirmware.SIZE) "builtin" else "file"
-            } else "",
-        )
-    }
-    var builtinReady by remember { mutableStateOf(target.isFile && target.length() == BuiltinFirmware.SIZE) }
-    var version by remember { mutableStateOf("1.0.8.13") }
+    val target = remember(ctx) { File(ctx.getExternalFilesDir(null), "firmware.zip") }
+    var hash by remember { mutableStateOf<String?>(null) }
+    val builtin = hash == BuiltinFirmware.SHA256
+    var archiveName by remember { mutableStateOf("") }
+    var version by remember { mutableStateOf("") }
     var status by remember { mutableStateOf(JSONObject()) }
     var note by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf("检查上次选包") }
     var askConfirm by remember { mutableStateOf(false) }
     var acked by remember { mutableStateOf(false) }
-    var copied by remember { mutableStateOf(0L) }
+    val running = status.optBoolean("running")
+    // 换包后不沿用上一次本地预检的成功提示。
+    val showStatus = status.optString("stage") != "ready" || status.optString("sha256") == hash
+    val canSelect = busy.isBlank() && !running
+
+    fun select(sha256: String, label: String) {
+        hash = sha256
+        val bundled = sha256 == BuiltinFirmware.SHA256
+        archiveName = if (bundled) "内置包 ${BuiltinFirmware.VERSION}" else label
+        version = if (bundled) BuiltinFirmware.VERSION else ""
+    }
+
+    LaunchedEffect(target) {
+        val previous = withContext(Dispatchers.IO) {
+            runCatching { BuiltinFirmware.identify(target) }.getOrNull()
+        }
+        if (previous != null) select(previous, "firmware.zip（上次选的包）")
+        busy = ""
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || !canSelect) return@rememberLauncherForActivityResult
         busy = "导入固件包"
         scope.launch {
             val res = runCatching {
                 withContext(Dispatchers.IO) {
-                    val tmp = File(ctx.getExternalFilesDir(null), "firmware.zip.part")
-                    val size = ctx.contentResolver.openInputStream(uri)?.use { input ->
-                        tmp.outputStream().use { out -> input.copyTo(out) }
-                    } ?: throw IllegalStateException("读不到这个文件")
-                    if (target.isFile) target.delete()
-                    tmp.renameTo(target)
-                    size
+                    ctx.contentResolver.openInputStream(uri)?.use { BuiltinFirmware.replace(target, it) }
+                        ?: throw IllegalStateException("读不到这个文件")
                 }
             }
             busy = ""
             res.onSuccess {
-                copied = it
-                archive = target
-                archiveName = uri.lastPathSegment?.substringAfterLast('/') ?: "firmware.zip"
-                source = "file"
-                builtinReady = it == BuiltinFirmware.SIZE
-                note = "已导入 ${archiveName.ifBlank { "固件包" }}，${sizeText(it)}"
+                select(it, uri.lastPathSegment?.substringAfterLast('/') ?: "firmware.zip")
+                note = "已导入 $archiveName，${sizeText(target.length())}"
             }.onFailure { note = "导入失败：${it.message}" }
         }
     }
 
     // 内置包：APK 里就带一份，点一下解到应用私有目录，后续预检/推送与手动选包同一条路径。
     fun useBuiltin() {
-        if (busy.isNotBlank()) return
+        if (!canSelect) return
         busy = "解出内置包"
         note = "正在解出内置包…"
         scope.launch {
@@ -117,43 +112,45 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             }
             busy = ""
             res.onSuccess { file ->
-                archive = file
-                archiveName = "内置包 ${BuiltinFirmware.VERSION}"
-                source = "builtin"
-                builtinReady = true
-                version = BuiltinFirmware.VERSION
+                select(BuiltinFirmware.SHA256, BuiltinFirmware.LABEL)
                 note = "已解出内置包 ${sizeText(file.length())} · SHA-256 ${BuiltinFirmware.shortSha()}…"
             }.onFailure { note = "内置包解不出来：${it.message}" }
         }
     }
 
     // 传输过程中把眼镜回报的进度拉回来；不轮询的话用户只能看到一个按下去的按钮。
-    LaunchedEffect(connected) {
-        while (true) {
-            if (connected) {
-                runCatching {
-                    model.service().runTool("firmware_status", JSONObject()) { r -> r.onSuccess { status = it } }
-                }
+    LaunchedEffect(model.state.available) {
+        while (model.state.available) {
+            runCatching {
+                model.service().runFirmwareTool("firmware_status", JSONObject()) { r -> r.onSuccess { status = it } }
             }
             delay(1500)
         }
     }
 
+    fun packageArgs() = JSONObject().put("path", target.absolutePath).put("version", version)
+        .put("sha256", checkNotNull(hash))
+
     fun tool(name: String, label: String, args: JSONObject = JSONObject()) {
         if (busy.isNotBlank()) return
         busy = label
-        model.attempt {
-            model.service().runTool(name, args) { r ->
+        runCatching {
+            model.service().runFirmwareTool(name, args) { r ->
                 busy = ""
                 r.onSuccess { out ->
                     if (out.has("stage")) status = out
-                    note = "$label：" + describe(out)
+                    note = when {
+                        out.has("stage") -> ""
+                        out.has("OsVersion") -> "$label：${out.optString("OsVersion")}"
+                        else -> "$label：" + out.toString().take(200)
+                    }
                 }.onFailure { note = "$label 失败：${it.message}" }
             }
+        }.onFailure {
+            busy = ""
+            note = "$label 失败：${it.message}"
         }
     }
-
-    val running = status.optString("stage") in setOf("preparing", "preflightVersion", "preflightBattery", "preflightSpace", "preflightIdle", "openingTransferPage", "waitingRequest", "sendingVersion", "transferring", "installing")
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SubPageHeader(
@@ -216,7 +213,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                 when {
                     moss.found -> "Moss 扩展：${moss.edition}${if (moss.firmwareVersion.isNotBlank()) " · ${moss.firmwareVersion}" else ""}"
                     moss.busy -> "Moss 扩展：检测中…"
-                    connected -> "Moss 扩展：未检测到（原厂固件）"
+                    connected -> "Moss 扩展：未检测到"
                     else -> "Moss 扩展：眼镜未连接"
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -224,14 +221,14 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             )
             Text("本机 Moss ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", style = MaterialTheme.typography.bodySmall, color = LensColors.TextMuted)
             Text(
-                if (connected) "链路正常，可以开始预检" else "眼镜未完整连接，先回眼镜页连上",
+                if (connected) "链路正常，可以开始预检" else "本地预检无需连接，推送前请连接眼镜",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (connected) LensColors.Success else LensColors.Warning,
                 modifier = Modifier.padding(top = 4.dp),
             )
             Row {
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { tool("firmware_version", "查询版本") }, enabled = connected && busy.isBlank()) {
+                TextButton(onClick = { tool("firmware_version", "查询版本") }, enabled = connected && canSelect) {
                     Text("查询固件版本", color = if (connected) LensColors.Accent else LensColors.TextFaint)
                 }
             }
@@ -262,27 +259,26 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                     color = LensColors.Warning,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { useBuiltin() }, enabled = busy.isBlank()) {
+                    TextButton(onClick = { useBuiltin() }, enabled = canSelect) {
                         Text(
                             when {
                                 busy == "解出内置包" -> "解包中…"
-                                source == "builtin" -> "重新解出内置包"
-                                builtinReady -> "用内置包（已在私有目录）"
+                                builtin -> "重新解出内置包"
                                 else -> "使用内置包"
                             },
                             color = LensColors.Accent,
                         )
                     }
-                    if (source == "builtin") {
+                    if (builtin) {
                         Text("当前就是内置包", style = MaterialTheme.typography.labelSmall, color = LensColors.Success)
                     }
                 }
             }
             Spacer(Modifier.height(10.dp))
-            if (archive != null) {
+            if (hash != null) {
                 Text(archiveName.ifBlank { "firmware.zip" }, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "${sizeText(archive!!.length())} · " + if (source == "builtin") "内置包已解到私有目录" else archive!!.absolutePath.replace("/storage/emulated/0/Android/data/", "…/"),
+                    "${sizeText(target.length())} · " + if (builtin) "内置包已解到私有目录" else target.absolutePath.replace("/storage/emulated/0/Android/data/", "…/"),
                     style = MaterialTheme.typography.labelSmall,
                     color = LensColors.TextFaint,
                 )
@@ -296,14 +292,18 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, enabled = busy.isBlank() || busy == "导入固件包") {
+                TextButton(onClick = { picker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, enabled = canSelect) {
                     Text(if (busy == "导入固件包") "导入中…" else "选择其他固件包", color = LensColors.Accent)
                 }
-                if (archive != null) {
+                if (hash != null) {
                     TextButton(onClick = {
-                        runCatching { target.delete() }
-                        archive = null; archiveName = ""; source = ""; builtinReady = false; note = "已清空固件包"
-                    }, enabled = busy.isBlank()) { Text("清空", color = LensColors.TextMuted) }
+                        if (!target.exists() || target.delete()) {
+                            hash = null
+                            archiveName = ""
+                            version = ""
+                            note = "已清空固件包"
+                        } else note = "清空固件包失败"
+                    }, enabled = canSelect) { Text("清空", color = LensColors.TextMuted) }
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -312,7 +312,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                 onValueChange = { version = it.trim() },
                 label = { Text("包版本号（写进 OtaVersion，如 1.0.8.13）") },
                 singleLine = true,
-                enabled = busy.isBlank(),
+                enabled = canSelect && !builtin,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -321,14 +321,14 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
         LensCard {
             Text("推送", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(6.dp))
-            val stage = status.optString("stage")
+            val stage = if (showStatus) status.optString("stage") else "idle"
             val progress = status.optInt("progress", 0)
             Text(
                 "阶段：" + stageLabel(stage) + if (status.optBoolean("running")) " · $progress%" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = if (stage == "failed") LensColors.Danger else LensColors.Text,
             )
-            if (status.optBoolean("running")) {
+            if (running) {
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
                 val sent = status.optLong("sent"); val total = status.optLong("total")
@@ -337,7 +337,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             status.optString("error").takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = LensColors.Danger)
             }
-            status.optString("detail").takeIf { it.isNotBlank() }?.let {
+            status.optString("detail").takeIf { showStatus && it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = LensColors.TextMuted)
             }
             if (note.isNotBlank()) {
@@ -348,20 +348,20 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
                     onClick = {
-                        tool("firmware_probe", "预检", JSONObject().put("path", target.absolutePath).put("version", version))
+                        tool("firmware_probe", "本地预检", packageArgs())
                     },
-                    enabled = connected && archive != null && busy.isBlank() && !running,
-                ) { Text("预检（不传包）", color = if (connected && archive != null) LensColors.Accent else LensColors.TextFaint) }
+                    enabled = hash != null && canSelect,
+                ) { Text("本地预检", color = if (hash != null) LensColors.Accent else LensColors.TextFaint) }
                 TextButton(
                     onClick = { acked = false; askConfirm = true },
-                    enabled = archive != null && busy.isBlank() && !running,
-                ) { Text("开始推送", color = if (archive != null) LensColors.Danger else LensColors.TextFaint) }
-                if (running) {
-                    TextButton(onClick = { tool("firmware_cancel", "取消升级") }) { Text("中止", color = LensColors.Warning) }
+                    enabled = hash != null && version.isNotBlank() && canSelect,
+                ) { Text("开始推送", color = if (hash != null && version.isNotBlank()) LensColors.Danger else LensColors.TextFaint) }
+                if (running && stage !in setOf("installing", "verifying")) {
+                    TextButton(enabled = busy.isBlank(), onClick = { tool("firmware_cancel", "取消升级") }) { Text("中止", color = LensColors.Warning) }
                 }
             }
             Text(
-                "传完不会自动装完：眼镜自己重启进校验，进度用「状态」看。中途不要关蓝牙、不要离开眼镜。",
+                "本地预检只校验包内容。确认推送后才检查眼镜版本、电量、空间和空闲状态。安装后请保持蓝牙开启，等原眼镜重连确认系统版本。",
                 style = MaterialTheme.typography.labelSmall,
                 color = LensColors.TextFaint,
             )
@@ -377,10 +377,13 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "你即将把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archive?.length() ?: copied)}）推到眼镜，版本号写 $version。",
+                        "你即将把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(target.length())}）推到眼镜，版本号写 $version。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    if (source == "builtin") {
+                    if (!builtin) {
+                        Text("所选文件 SHA-256 ${hash?.take(12)}…", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (builtin) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             "本次用的是 App 内置的自建包：原厂 1.0.8.13 打上 Moss 扩展，SHA-256 ${BuiltinFirmware.shortSha()}…。带包不等于安全，它同样没有真机验证。",
@@ -415,23 +418,16 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                         askConfirm = false
                         tool(
                             "firmware_push", "开始推送",
-                            JSONObject().put("path", target.absolutePath).put("version", version),
+                            packageArgs(),
                         )
                     },
-                    enabled = acked && connected,
+                    enabled = acked && connected && canSelect && hash != null && version.isNotBlank(),
                 ) { Text("确认推送", color = if (acked && connected) LensColors.Danger else LensColors.TextFaint) }
             },
             dismissButton = { TextButton(onClick = { askConfirm = false }) { Text("取消", color = LensColors.TextMuted) } },
         )
     }
 }
-
-/** 残留的 firmware.zip 只有当它真的是一份 OTA 包（根上有 OtaFileInfo.json）时才认。 */
-private fun looksLikeOta(file: File): Boolean = runCatching {
-    java.util.zip.ZipFile(file).use { zip ->
-        zip.entries().asSequence().any { File(it.name).name == "OtaFileInfo.json" }
-    }
-}.getOrDefault(false)
 
 private fun sizeText(bytes: Long): String = when {
     bytes <= 0 -> "0 B"
@@ -443,7 +439,7 @@ private fun sizeText(bytes: Long): String = when {
 private fun stageLabel(stage: String): String = when (stage) {
     "idle" -> "空闲"
     "preparing" -> "解包准备"
-    "ready" -> "预检完成，等待开始"
+    "ready" -> "本地固件包校验通过"
     "preflightVersion" -> "核对版本"
     "preflightBattery" -> "查电量"
     "preflightSpace" -> "查空间"
@@ -452,19 +448,11 @@ private fun stageLabel(stage: String): String = when (stage) {
     "waitingRequest" -> "等眼镜要清单"
     "sendingVersion" -> "回版本号"
     "transferring" -> "正在传包"
-    "installing" -> "眼镜校验/安装"
+    "installing" -> "安装中，等待重启重连"
+    "verifying" -> "正在核对重启后的系统版本"
+    "completed" -> "系统版本已确认，扩展状态见上方"
     "accepted" -> "已接收"
     "cancelled" -> "已中止"
     "failed" -> "失败"
     else -> stage.ifBlank { "未知" }
-}
-
-private fun describe(out: JSONObject): String {
-    val stage = out.optString("stage")
-    if (stage.isBlank()) return out.toString().take(200)
-    val cur = out.optString("currentVersion")
-    val err = out.optString("error")
-    return stageLabel(stage) +
-        (if (cur.isNotBlank()) " · 眼镜=$cur" else "") +
-        (if (err.isNotBlank()) " · $err" else "")
 }

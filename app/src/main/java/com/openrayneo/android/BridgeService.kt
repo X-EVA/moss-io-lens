@@ -25,7 +25,9 @@ internal class BridgeService : Service() {
     lateinit var voiceTransport: GlassesVoiceTransport; private set
     lateinit var requests: GlassesRequests; private set
     /** 固件升级（0x09）。懒建，避免在 connection 就绪前引用它。 */
-    private val ota by lazy { OtaController(this, { frame, done -> connection.sendFrame(frame, done) }, ::onLog) }
+    private val ota by lazy {
+        OtaController(cacheDir, getExternalFilesDir(null)?.resolve("ota.log"), connection::sendFrame, ::onLog)
+    }
     lateinit var deviceSettings: GlassesDeviceSettings; private set
     lateinit var teleprompter: TeleprompterLibrary; private set
     lateinit var agentServer: LocalAgentServer; private set
@@ -152,7 +154,7 @@ internal class BridgeService : Service() {
                 if (frame.protocol == GlasslyWire.BUSINESS) {
                     if (!mossFirmware.receive(frame.payload)) glassly.receive(frame.payload)
                 }
-                // 0x09 只有固件升级用；lazy 初始化，第一次收到帧才会真正建起来。
+                // 0x09 只用于固件升级。
                 if (frame.protocol == 0x09) ota.receive(frame)
             }.onFailure { onLog("眼镜消息解析失败：$source") } }, ::onLog)
         glassly = GlasslyController(
@@ -351,8 +353,10 @@ internal class BridgeService : Service() {
                     conversations.stop(); voiceTransport.disconnected(); voiceAudio.stop()
                     requests.disconnected(); deviceSettings.disconnected(); content.disconnected(); teleprompter.disconnected()
                     mossFirmware.disconnected()
+                    ota.disconnected()
                 }
                 if (previous.link.phase != LinkPhase.FULL && state.link.phase == LinkPhase.FULL) {
+                    ota.connected(connection.resolvedClassicAddress)
                     content.connected()
                     deviceSettings.syncVoiceWakeForApp()
                     mossFirmware.refresh()
@@ -985,15 +989,16 @@ internal class BridgeService : Service() {
         // ---- 固件升级（0x09）----
         tool("firmware_push", "把指定 zip 固件包推到眼镜升级。path 省略时用应用外部目录下的 firmware.zip。会传十几分钟且不可中断，需眼镜完整连接",
             JSONObject().put("path", JSONObject().put("type", "string").put("description", "固件 zip 的绝对路径，可省略"))
-                .put("version", JSONObject().put("type", "string").put("description", "目标版本号，如 1.0.7.22，可省略"))
+                .put("version", JSONObject().put("type", "string").put("description", "内置包自动识别版本，其他包需指定版本号"))
+                .put("sha256", JSONObject().put("type", "string").put("description", "可选，预检返回的整包 SHA-256"))
                 .put("manifest_field", JSONObject().put("type", "string").put("description", "清单放哪个字段：json（默认，对齐官方实现）或 data"))
                 .put("slice_mode", JSONObject().put("type", "string").put("description", "send（默认，真传）或 hold（只探测：收到分片请求就停下不发字节，用来验证固件是否已接受会话）"))
                 .put("package_type", JSONObject().put("type", "string").put("description", "files（默认，legacy 清单逐项校验）或 zip（typed 模式：整包当一个文件传，固件自己解压，可绕开 BurnMode 校验）")))
-        tool("firmware_status", "查询固件升级进度：stage（preparing/checkingSpace/transferring/installing/completed/failed）、progress、已传字节、错误")
+        tool("firmware_status", "查询固件升级进度：stage（preparing/preflightSpace/transferring/installing/verifying/completed/failed）、progress、已传字节、错误")
         tool("firmware_version", "向眼镜查当前固件版本（0x09 type1），返回 OsVersion、应用版本与 Moss 扩展状态")
         tool("moss_firmware", "检测 Moss 固件扩展（0xF0 0x7E）：返回自定义版本、协议版本与能力位；需眼镜完整连接")
-        tool("firmware_cancel", "取消正在进行的固件升级（眼镜侧可能仍停在传输页）")
-        tool("firmware_probe", "只解压校验固件包（结构/清单/大小），不发任何帧、不需要连眼镜；上机前先跑一次",
+        tool("firmware_cancel", "停止本地会话，眼镜开始安装后只能停止等待版本确认")
+        tool("firmware_probe", "只解压校验固件包（结构/清单/大小/MD5），不发任何帧、不需要连眼镜；上机前先跑一次",
             JSONObject().put("path", JSONObject().put("type", "string").put("description", "固件 zip 的绝对路径，可省略")))
         tool("device_state", "读取眼镜连接状态、当前显示页与导航/歌词快照")
         tool("display_line", "在眼镜镜屏推送一行文本（走本应用显示仲裁器）",
@@ -1051,6 +1056,77 @@ internal class BridgeService : Service() {
                 .put("voice", JSONObject().put("type", "boolean"))
                 .put("notify", JSONObject().put("type", "integer")))
         return arr
+    }
+
+    /** 固件页专用入口。通用 executeTool 仍不提供固件操作。 */
+    fun runFirmwareTool(name: String, args: JSONObject, completion: (Result<JSONObject>) -> Unit) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { runFirmwareTool(name, args, completion) }
+            return
+        }
+        if (destroyed) {
+            completion(Result.failure(IllegalStateException("连接服务已停止")))
+            return
+        }
+        when (name) {
+            "firmware_probe", "firmware_push" -> {
+                val probe = name == "firmware_probe"
+                if (!probe && (state.link.phase != LinkPhase.FULL || state.disconnecting)) {
+                    completion(Result.failure(IllegalStateException("眼镜未完整连接，先连上再推固件")))
+                    return
+                }
+                val path = args.optString("path").trim().ifBlank {
+                    java.io.File(getExternalFilesDir(null), "firmware.zip").absolutePath
+                }
+                val archive = java.io.File(path)
+                if (!archive.isFile) {
+                    completion(Result.failure(IllegalArgumentException("找不到固件包：$path")))
+                    return
+                }
+                val slice = args.optString("slice_mode").trim().ifBlank { "send" }
+                val format = args.optString("package_type").trim().ifBlank { "files" }
+                if (slice !in setOf("send", "hold") || format !in setOf("files", "zip", "typed", "none", "junk")) {
+                    completion(Result.failure(IllegalArgumentException("不支持的分片模式或固件包类型")))
+                    return
+                }
+                val started = ota.start(
+                    archive, args.optString("version"), dryRun = probe,
+                    manifestAsData = args.optString("manifest_field").trim() == "data",
+                    sliceMode = slice, packageType = format,
+                    expectedSha256 = args.optString("sha256").takeIf { it.isNotBlank() },
+                    deviceAddress = connection.resolvedClassicAddress,
+                    onProbe = if (probe) { out -> completion(Result.success(out)) } else null,
+                )
+                if (!started) completion(Result.failure(IllegalStateException("已有固件操作进行中")))
+                else if (!probe) completion(Result.success(ota.status().put("started", true)
+                    .put("note", "已开始准备固件包，安装结果请查 firmware_status")))
+            }
+            "firmware_status" -> completion(Result.success(ota.status()))
+            "firmware_version" -> {
+                if (state.link.phase != LinkPhase.FULL) {
+                    completion(Result.failure(IllegalStateException("眼镜未完整连接")))
+                    return
+                }
+                runCatching { ota.queryVersion() }.onFailure {
+                    completion(Result.failure(it))
+                    return
+                }
+                Thread({
+                    val result = runCatching {
+                        var waited = 0
+                        while (ota.firmware == null && waited < 4000) { Thread.sleep(100); waited += 100 }
+                        val base = ota.firmware ?: throw IllegalStateException("眼镜 4 秒内没有回报版本（type1 无应答）")
+                        JSONObject(base.toString())
+                            .put("appVersion", BuildConfig.VERSION_NAME)
+                            .put("appVersionCode", BuildConfig.VERSION_CODE)
+                            .put("moss", mossFirmware.state.toJson())
+                    }
+                    main.post { completion(result) }
+                }, "ota-version").start()
+            }
+            "firmware_cancel" -> { ota.cancel(); completion(Result.success(ota.status())) }
+            else -> completion(Result.failure(IllegalArgumentException("未知固件工具：$name")))
+        }
     }
 
     private fun mcpCall(name: String, args: JSONObject, completion: (Result<JSONObject>) -> Unit) {
@@ -1114,42 +1190,8 @@ internal class BridgeService : Service() {
                     main.post { completion(result) }
                 }, "music-control").start()
             }
-            // 天气：weather_now 走手机定位，不依赖眼镜；另外两个要往固件 dashboard 推，需完整连接
-            "firmware_push" -> {
-                if (state.link.phase != LinkPhase.FULL) completion(Result.failure(IllegalStateException("眼镜未完整连接，先连上再推固件")))
-                else {
-                    val path = args.optString("path").trim().takeIf { it.isNotBlank() }
-                        ?: java.io.File(getExternalFilesDir(null), "firmware.zip").absolutePath
-                    val target = args.optString("version").trim().takeIf { it.isNotBlank() } ?: "1.0.7.22"
-                    val archive = java.io.File(path)
-                    if (!archive.isFile) completion(Result.failure(IllegalArgumentException("找不到固件包：$path")))
-                    else {
-                        ota.start(archive, target, dryRun = false,
-                        manifestAsData = args.optString("manifest_field").trim() == "data",
-                        sliceMode = args.optString("slice_mode").trim().ifBlank { "send" },
-                        packageType = args.optString("package_type").trim().ifBlank { "files" })
-                        completion(Result.success(JSONObject().put("started", true).put("archive", path).put("version", target)
-                            .put("note", "传完不会自动装完，状态用 firmware_status 查")))
-                    }
-                }
-            }
-            "firmware_status" -> completion(Result.success(ota.status()))
-            "firmware_version" -> {
-                if (state.link.phase != LinkPhase.FULL) completion(Result.failure(IllegalStateException("眼镜未完整连接")))
-                else Thread({
-                    val result = runCatching {
-                        ota.queryVersion()
-                        var waited = 0
-                        while (ota.firmware == null && waited < 4000) { Thread.sleep(100); waited += 100 }
-                        val base = ota.firmware ?: throw IllegalStateException("眼镜 4 秒内没有回报版本（type1 无应答）")
-                        JSONObject(base.toString())
-                            .put("appVersion", BuildConfig.VERSION_NAME)
-                            .put("appVersionCode", BuildConfig.VERSION_CODE)
-                            .put("moss", mossFirmware.state.toJson())
-                    }
-                    main.post { completion(result) }
-                }, "ota-version").start()
-            }
+            "firmware_push", "firmware_status", "firmware_version", "firmware_cancel", "firmware_probe" ->
+                runFirmwareTool(name, args, completion)
             "moss_firmware" -> {
                 if (state.link.phase != LinkPhase.FULL) completion(Result.failure(IllegalStateException("眼镜未完整连接")))
                 else Thread({
@@ -1161,22 +1203,6 @@ internal class BridgeService : Service() {
                         .put("appVersionCode", BuildConfig.VERSION_CODE)
                     main.post { completion(Result.success(out)) }
                 }, "moss-fw-tool").start()
-            }
-            "firmware_cancel" -> { ota.cancel(); completion(Result.success(ota.status())) }
-            "firmware_probe" -> {
-                val path = args.optString("path").trim().takeIf { it.isNotBlank() }
-                    ?: java.io.File(getExternalFilesDir(null), "firmware.zip").absolutePath
-                val archive = java.io.File(path)
-                if (!archive.isFile) completion(Result.failure(IllegalArgumentException("找不到固件包：$path")))
-                else {
-                    ota.start(archive, args.optString("version").trim().takeIf { it.isNotBlank() } ?: "1.0.7.22", dryRun = true)
-                    // prepare 在后台线程，等它跑完再回报（19MB 解压通常 1–3 秒）
-                    Thread({
-                        var waited = 0
-                        while (ota.running && waited < 15_000) { Thread.sleep(100); waited += 100 }
-                        main.post { completion(Result.success(ota.status())) }
-                    }, "ota-probe-wait").start()
-                }
             }
             "weather_now" -> Thread({
                 val result = runCatching {
@@ -1656,6 +1682,7 @@ internal class BridgeService : Service() {
     override fun onDestroy() {
         destroyed = true; observers.clear(); main.removeCallbacksAndMessages(null)
         mcp?.stop(); mcp = null
+        ota.close()
         mirrorFeed?.stop()
         display.closeNow()
         navigation.observers.remove(navigationObserver)
