@@ -2,11 +2,11 @@
 
 把雷鸟 iO 智能眼镜接到本机 AI：镜片滚动字幕、导航/歌词 HUD、语音唤醒对话、固件升级、设备设置，以及一个只监听本机的 MCP 端点，让任何外部 Agent 直接驱动眼镜。
 
-本项目源自作者此前的 Android 实验工程 **OpenRayneo**（未单独公开发布），沿用其包名 `com.moss.lens`、蓝牙/SPP 连接层、协议编解码与基础界面代码；自 2026-12-17 首个公开版本起，仓库由本项目独立演进，产品名 **Moss**。本仓库新增的是本机 Agent、语音链路、镜屏仲裁、设备设置与自建固件扩展。
+本项目源自作者此前的 Android 实验工程 **OpenRayneo**（未单独公开发布），沿用其蓝牙/SPP 连接层、协议编解码与基础界面代码；1.x 版本沿用其包名 `com.openrayneo.android`，**2.0 起改为 `com.moss.lens`**（与 1.x 老包并存、互不覆盖，数据目录不互通）。自 2026-12-17 首个公开版本起，仓库由本项目独立演进，产品名 **Moss**。本仓库新增的是本机 Agent、语音链路、镜屏仲裁、设备设置与自建固件扩展。
 
 > 同名的 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 仓库是**另一件东西**——macOS 蓝牙桥（Swift），不是本工程的安卓底座，代码也不相通。
 >
-> 当前版本 `1.6.2-moss`（versionCode 47）。Debug 包名 `com.moss.lens.debug`，可与早期的探针包（`.probe`）共存。
+> 当前版本 `2.0.0-moss`（versionCode 50）。Debug 包名 `com.moss.lens.debug`。**2.0 换了包名**：与 1.x 老包 `com.openrayneo.android.lens` 并存、互不覆盖，但数据不互通——装 2.0 等于全新安装，建议先卸载 1.x（两者同时开后台常驻会抢同一个 MCP 端口）。
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：仓库与 APK 里都带着自建固件包（原厂 1.0.8.13 + Moss 扩展），**一次真机都没刷过**；刷机可能变砖且掉保修，录音转写需自行合规。
 
@@ -18,18 +18,18 @@
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `moss-1.6.2-moss.apk`（约 101.7 MiB，含内置固件包） |
-| 版本 | `1.6.2-moss`（versionCode 47） |
-| 包名 | `com.moss.lens.debug`（可与早期探针包 `.probe` 共存） |
+| 文件 | `moss-2.0.0-moss.apk`（约 103.5 MiB，含内置固件包） |
+| 版本 | `2.0.0-moss`（versionCode 50） |
+| 包名 | `com.moss.lens.debug`（2.0 新包名；1.x 为 `com.openrayneo.android.lens`） |
 | 最低系统 | Android 12（compileSdk 36） |
 | 架构 | arm64-v8a |
-| SHA-256 | `5735b564e1e9cb0cc5be1f9d1c7dc5af7e26dc8413e554e0dfb8bd014f4d2c7a` |
+| SHA-256 | `f1a80a3f0ba3baf1219e5bcd2c1aa7b4ea93c3ecd20e1e6e1d160a45e7c36296` |
 
 ```bash
 # 校验
-sha256sum moss-1.6.2-moss.apk
+sha256sum moss-2.0.0-moss.apk
 # 安装（手机开 USB 调试）
-adb install -r moss-1.6.2-moss.apk
+adb install -r moss-2.0.0-moss.apk
 ```
 
 三点必须说清楚：
@@ -186,6 +186,27 @@ APK 里不带大模型，也故意不做首次启动的弹窗引导——说明�
 保留的：`DesignTokens.kt`、`CompanionTheme.kt` 里的 `Note`/`ToolButton`/`SectionLabel` 等组件仍在被语音设置、眼镜设置页使用；`CompanionLibraryScreen.kt` 里的 `TeleprompterScreen`/`AgentServerScreen` 也还在。
 
 顺带把 1.6.1 遗留的一条 lint Hint 修掉（`FirmwareScreen` 的 `mutableStateOf(0L)` → `mutableLongStateOf`）。现在 `lintDebug` 是 **0 Error / 82 Warning / 5 Hint**。
+
+### 2.0 改了什么
+
+**包名换了（breaking）**：`com.openrayneo.android` → `com.moss.lens`，debug 后缀 `.lens` → `.debug`，对外包名从 `com.openrayneo.android.lens` 变成 `com.moss.lens.debug`。
+
+- 与 1.x 老包**并存、互不覆盖**，但数据目录不互通：7 个 SharedPreferences、`brain_memory.jsonl`、录音全部在新包里是空的——装 2.0 等于全新安装，需要重新填 Key、重新授权、重新下语音模型。
+- **建议先卸载 1.x**：两个包都开后台常驻会抢同一个 MCP 端口（3090），2.0 会起不来（设置页会写明原因）。
+- 保持不动：发给眼镜 / PC helper / DSH 的协议字段（`appId=com.openrayneo.bridge`、`appName`、`vendor`、`owner`、`createdFor`、`clientInfo`）、Keystore alias、release 签名密钥——这些是对外契约，改了会连带眼镜侧和外部工具一起坏。
+
+修掉的缺陷：
+
+| 症状 | 原因 | 改法 |
+| --- | --- | --- |
+| 进 App 后滑屏返回直接回桌面 | 首页（眼镜页）没有兜底 `BackHandler`；启动屏那 0.8 秒同样裸奔 | 首页改成 2 秒内再按一次才退出，Toast 提示；启动屏期间同样拦截 |
+| release 包下自己的常驻通知会被再投一次到镜屏 | `NotifyHub` 把自己的包名写死成 debug 包名 | `NotifyListener` 连上时填实际包名 |
+| 拿到 logcat 就能冒充本机 Agent | `LocalAgentServer` 启动时把 Bearer 令牌明文打进日志 | 只留后 4 位 |
+| 1.x 与 2.0 并存时外部 Agent 连不上，且看不出为什么 | MCP 绑端口失败只写日志 | 失败原因挂到设置页 MCP 卡片 |
+
+用户可见的产品名（界面文案、眼镜待机标题、日志 tag）统一从 OpenRayneo 改成 Moss。
+
+验证：139 单测 0 失败；lint 0 Error / 82 Warning / 5 Hint；模拟器上与 1.x 并存安装、启动无崩溃；返回键逐页走查（固件页→设置页、助手页→眼镜页、记忆页→眼镜页、首页双击才退）；MCP 鉴权契约（无 token 401 / GET 405 / 错路径 404）；切后台与锁屏后 MCP 仍在监听；固件页内置包预检通过（23 文件 / 19,965,046 B / 目标 1.0.8.13），163 B 假包被拦在准备阶段。**真机刷写链路仍然没有设备，未验证。**
 
 ## 构建
 
