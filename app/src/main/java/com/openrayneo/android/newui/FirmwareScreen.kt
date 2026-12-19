@@ -57,6 +57,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
     var hash by remember { mutableStateOf<String?>(null) }
     val builtin = hash == BuiltinFirmware.SHA256
     var archiveName by remember { mutableStateOf("") }
+    var archiveSize by remember { mutableStateOf(0L) }
     var version by remember { mutableStateOf("") }
     var status by remember { mutableStateOf(JSONObject()) }
     var note by remember { mutableStateOf("") }
@@ -72,6 +73,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
         hash = sha256
         val bundled = sha256 == BuiltinFirmware.SHA256
         archiveName = if (bundled) "内置包 ${BuiltinFirmware.VERSION}" else label
+        archiveSize = target.length()
         version = if (bundled) BuiltinFirmware.VERSION else ""
     }
 
@@ -278,7 +280,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             if (hash != null) {
                 Text(archiveName.ifBlank { "firmware.zip" }, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "${sizeText(target.length())} · " + if (builtin) "内置包已解到私有目录" else target.absolutePath.replace("/storage/emulated/0/Android/data/", "…/"),
+                    "${sizeText(archiveSize)} · " + if (builtin) "内置包已解到私有目录" else target.absolutePath.replace("/storage/emulated/0/Android/data/", "…/"),
                     style = MaterialTheme.typography.labelSmall,
                     color = LensColors.TextFaint,
                 )
@@ -300,6 +302,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                         if (!target.exists() || target.delete()) {
                             hash = null
                             archiveName = ""
+                            archiveSize = 0L
                             version = ""
                             note = "已清空固件包"
                         } else note = "清空固件包失败"
@@ -377,7 +380,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             text = {
                 Column {
                     Text(
-                        "你即将把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(target.length())}）推到眼镜，版本号写 $version。",
+                        "你即将把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archiveSize)}）推到眼镜，版本号写 $version。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (!builtin) {
