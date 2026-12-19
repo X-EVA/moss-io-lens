@@ -137,8 +137,8 @@ internal class MainActivity : ComponentActivity() {
                             onPickDevice = { device, bleOnly -> model.attempt { model.service().connect(device, bleOnly) } },
                         )
                     },
-                    memory = { com.openrayneo.android.newui.MemoryScreen(model, null) },
-                    settings = { com.openrayneo.android.newui.SettingsScreen(model) },
+                    memory = { com.openrayneo.android.newui.pages.MonetMemoryPage(model) },
+                    settings = { com.openrayneo.android.newui.pages.MonetSettingsPage(model) },
                     talkOverlay = { onClose ->
                         com.openrayneo.android.newui.TalkSheet(model, onClose)
                     },
