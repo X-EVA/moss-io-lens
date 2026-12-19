@@ -4,7 +4,7 @@
 
 这是叠在公开项目 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo)（Apache-2.0）之上的安卓端分支，产品名 **Moss**。上游提供连接、协议编解码与基础 UI；本仓库负责本机 Agent、语音链路、镜屏仲裁、设备设置与自建固件扩展。
 
-> 当前版本 `1.4.1-moss`（versionCode 42）。Debug 包名 `com.openrayneo.android.lens`，可与上游探针包共存。
+> 当前版本 `1.4.2-moss`（versionCode 43）。Debug 包名 `com.openrayneo.android.lens`，可与上游探针包共存。
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：本项目不提供固件镜像、固件部分未上真机、刷机可能变砖且掉保修、录音转写需自行合规。
 
@@ -16,24 +16,24 @@
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `moss-1.4.1-moss.apk`（约 94 MB） |
-| 版本 | `1.4.1-moss`（versionCode 42） |
+| 文件 | `moss-1.4.2-moss.apk`（约 96 MB / 91.6 MiB） |
+| 版本 | `1.4.2-moss`（versionCode 43） |
 | 包名 | `com.openrayneo.android.lens`（可与上游探针包 `.probe` 共存） |
 | 最低系统 | Android 12（compileSdk 36） |
 | 架构 | arm64-v8a |
-| SHA-256 | `a9dc55ebd80faabf3e9cb98ce0c398fa80b64cfb4077b8d567a937f2b22329f8` |
+| SHA-256 | `bb19b2939b2263e0bb258b3269d5e39229475a3bc60e65df72a130ef21571b3b` |
 
 ```bash
 # 校验
-sha256sum moss-1.4.1-moss.apk
+sha256sum moss-1.4.2-moss.apk
 # 安装（手机开 USB 调试）
-adb install -r moss-1.4.1-moss.apk
+adb install -r moss-1.4.2-moss.apk
 ```
 
 三点必须说清楚：
 
 1. **这是 debug 签名包**。可以直接装、可以直接用，但**不能覆盖安装官方原版 App**（签名不同），也不能用于上架。自己出正式包请按下面的「构建」自签名。
-2. **94 MB 里大半是调试版未压缩的 dex（约 59 MB）与 arm64 原生库（约 30 MB，onnxruntime + sherpa-onnx）**。自己开 R8 编译能小很多，这里优先保证「下载就能装、装了就能跑」。
+2. **96 MB 里大半是调试版未压缩的 dex（约 60 MB）与 arm64 原生库（约 30 MB，onnxruntime + sherpa-onnx）**。自己开 R8 编译能小很多，这里优先保证「下载就能装、装了就能跑」。
 3. **APK 里没有任何 API Key、Token 或语音大模型**。模型 Key 要你在 App 里自己填，识别/说话人/分段三个模型要自己下（见「装好之后要自己做的三件事」）。
 
 ## 能做什么
@@ -47,7 +47,7 @@ adb install -r moss-1.4.1-moss.apk
 - **自带模型**：任何 OpenAI 兼容的 `base_url + model + key` 都能填进来，支持备用链；Key 用 Android Keystore 加密保存在本机。
 - **自制工具**：一句话做一个自己的小应用（计时、打卡、清单、训练计划…）。工具是声明式 JSON，原生渲染，不执行第三方代码；可手动加条目、可钉到手机桌面、可被 `moss://tool/<id>` 唤起。见 [docs/TOOLBOX.md](docs/TOOLBOX.md)。
 - **记忆**：说一句「记住…」就存进长期记忆；每轮对话按小时归档，随时回看。
-- **界面**：莫奈柔光一套令牌，浅色/深色双主题；四个 Tab（助手 / 眼镜 / 记忆 / 设置），二级页共用同一个顶栏。
+- **界面**：莫奈柔光一套令牌，浅色/深色双主题；四个 Tab（助手 / 眼镜 / 记忆 / 设置），二级页共用同一个顶栏。返回是逐层回退：模块页、功能全景、眼镜设置、工具页、语音面板都先回上一级，非「眼镜」Tab 先回首页，只有停在「眼镜」页且没有浮层时才退出 App。
 
 ## 界面
 
