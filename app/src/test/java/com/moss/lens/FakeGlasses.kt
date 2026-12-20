@@ -3,7 +3,6 @@ package com.moss.lens
 
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
 /**
@@ -15,6 +14,9 @@ import java.security.MessageDigest
  *
  * 注意方向：type5 / type6 / type7 是眼镜发起的请求，App 用同号帧应答；
  * 只有 type1 / 2 / 3 / 11 / 4 是 App 发起、眼镜应答。
+ *
+ * 分片按偏移写入预分配的缓冲区，不假设到达顺序，也不假设不重传——真固件支持断点续传，
+ * 对端没理由比 App 更守规矩。
  *
  * 这只验证软件侧：帧编码、分片、进度、重连确认。眼镜能不能真的刷进去、刷完能不能起来，
  * 这里一个字都没验证。
@@ -30,15 +32,31 @@ internal class FakeGlasses(
     private val failAfterSlices: Int = -1,
     /** 真固件对同 MD5 的资源会 keep 不传，一个分片都不请求就直接进安装。 */
     private val keepEverything: Boolean = false,
+    /**
+     * 分片索要策略：
+     * normal / duplicate（首片要两次）/ reverse（倒序）/ oversize（超上限）/ unknownFile / negativeStart。
+     * 后三种只注入一次，用来确认 App 会拒绝。
+     */
+    private val slicePolicy: String = "normal",
+    /** 每收一片就回一个假的 type8 进度。 */
+    private val progressSpam: Boolean = false,
+    /** 清单请求里不带 OtaVersion。 */
+    private val manifestWithoutVersion: Boolean = false,
+    /** 收到这个 type 时直接回 type10 报错；-1 表示不注入。 */
+    private val errorAtType: Int = -1,
+    /** type9 回两次。 */
+    private val duplicateInstall: Boolean = false,
 ) {
     private val decoder = ProtocolCodec.StreamDecoder()
     private var sequence = 0x4000
     private var target = ""
     private var slices = 0
+    private var faultInjected = false
+    private var duplicateArmed = true
     private val pending = ArrayDeque<Triple<String, Long, Int>>()
-    private val buffers = mutableMapOf<String, ByteArrayOutputStream>()
-    private val offsets = mutableMapOf<String, Long>()
-    private val sizes = mutableMapOf<String, Long>()
+    private val buffers = mutableMapOf<String, ByteArray>()
+    private val covered = mutableMapOf<String, BooleanArray>()
+    private val coveredCount = mutableMapOf<String, Int>()
     private val digests = mutableMapOf<String, String>()
 
     /** App 发来的 type 序列，按到达顺序。 */
@@ -63,12 +81,13 @@ internal class FakeGlasses(
         return out
     }
 
-    /** 模拟刷完重启：版本变成目标版本。 */
+    /** 模拟刷完重新上电：版本变成目标版本。 */
     fun reboot() {
         if (target.isNotBlank()) osVersion = target
     }
 
     private fun handle(message: ProtocolCodec.Message): List<ByteArray> {
+        if (errorAtType >= 0 && message.type == errorAtType) return reject("在 type=$errorAtType 报错")
         val json = message.json?.takeIf { it.isNotBlank() }?.let { runCatching { JSONObject(it) }.getOrNull() }
         return when (message.type) {
             1 -> frame(1, JSONObject()
@@ -83,7 +102,8 @@ internal class FakeGlasses(
             4 -> frame(4, JSONObject().put("Result", true)) + frame(5, null)
             5 -> {
                 target = json?.optString("OtaVersion").orEmpty()
-                frame(6, JSONObject().put("OtaVersion", target))
+                val request = if (manifestWithoutVersion) JSONObject() else JSONObject().put("OtaVersion", target)
+                frame(6, request)
             }
             6 -> onManifest(message.json, message.audio)
             7 -> onSlice(json, message.audio)
@@ -100,15 +120,15 @@ internal class FakeGlasses(
         val array = if (trimmed.startsWith("[")) JSONArray(trimmed)
                     else JSONObject(trimmed).optJSONArray("Files") ?: return reject("清单没有 Files")
         if (array.length() == 0) return reject("清单为空")
-        pending.clear(); buffers.clear(); offsets.clear(); sizes.clear(); digests.clear()
+        pending.clear(); buffers.clear(); covered.clear(); coveredCount.clear(); digests.clear()
         for (index in 0 until array.length()) {
             val item = array.getJSONObject(index)
             val name = item.optString("Name")
             val size = item.optLong("Size", -1)
             if (name.isEmpty() || size <= 0) return reject("清单项无效：$item")
-            buffers[name] = ByteArrayOutputStream()
-            offsets[name] = 0
-            sizes[name] = size
+            buffers[name] = ByteArray(size.toInt())
+            covered[name] = BooleanArray(size.toInt())
+            coveredCount[name] = 0
             digests[name] = item.optString("Md5")
             var start = 0L
             while (start < size) {
@@ -117,7 +137,7 @@ internal class FakeGlasses(
                 start += length
             }
         }
-        return if (keepEverything) frame(9, null) else next()
+        return if (keepEverything) install() else next()
     }
 
     private fun onSlice(json: JSONObject?, data: ByteArray?): List<ByteArray> {
@@ -126,27 +146,59 @@ internal class FakeGlasses(
         val start = json?.optString("Start")?.toLongOrNull() ?: -1
         val size = json?.optString("Size")?.toIntOrNull() ?: -1
         val buffer = buffers[name] ?: return reject("清单外的文件：$name")
-        if (start != offsets[name]) return reject("分片乱序：$name @$start")
+        if (start < 0 || size <= 0 || start + size > buffer.size) return reject("分片越界：$name @$start+$size")
         if (data == null || data.size != size) return reject("分片长度不符：$name @$start")
-        buffer.write(data)
-        offsets[name] = start + size
+        // 按偏移落盘，重复的字节只计一次。
+        val marks = covered.getValue(name)
+        var fresh = 0
+        for (offset in 0 until size) {
+            val index = (start + offset).toInt()
+            if (!marks[index]) { marks[index] = true; fresh++ }
+        }
+        System.arraycopy(data, 0, buffer, start.toInt(), size)
+        coveredCount[name] = coveredCount.getValue(name) + fresh
         slices++
-        if (offsets[name] == sizes[name]) {
-            val bytes = buffer.toByteArray()
-            val digest = MessageDigest.getInstance("MD5").digest(bytes)
+        val out = mutableListOf<ByteArray>()
+        if (progressSpam) out += frame(8, JSONObject().put("Progress", 100))
+        if (coveredCount.getValue(name) == buffer.size) {
+            val digest = MessageDigest.getInstance("MD5").digest(buffer)
                 .joinToString("") { "%02x".format(it) }
             val want = digests[name].orEmpty()
             if (want.isNotEmpty() && !want.equals(digest, ignoreCase = true)) return reject("MD5 不符：$name")
-            received[name] = bytes
+            received[name] = buffer
         }
-        return next()
+        out += next()
+        return out
     }
 
     /** 索要下一个分片；全部收齐就回 type9 表示开始安装。 */
     private fun next(): List<ByteArray> {
-        val slice = pending.removeFirstOrNull() ?: return frame(9, null)
+        val slice = (if (slicePolicy == "reverse") pending.removeLastOrNull() else pending.removeFirstOrNull())
+            ?: return install()
+        if (slicePolicy == "duplicate" && duplicateArmed) {
+            duplicateArmed = false
+            pending.addFirst(slice)
+        }
+        if (!faultInjected) {
+            val fault = when (slicePolicy) {
+                "oversize" -> JSONObject().put("Name", slice.first).put("Start", slice.second).put("Size", slice.third + 1)
+                "unknownFile" -> JSONObject().put("Name", "not-in-manifest.bin").put("Start", 0).put("Size", 16)
+                "negativeStart" -> JSONObject().put("Name", slice.first).put("Start", -1).put("Size", slice.third)
+                else -> null
+            }
+            if (fault != null) {
+                faultInjected = true
+                return frame(7, fault)
+            }
+        }
         return frame(7, JSONObject()
             .put("Name", slice.first).put("Start", slice.second).put("Size", slice.third))
+    }
+
+    private fun install(): List<ByteArray> {
+        val out = frame(9, null).toMutableList()
+        if (duplicateInstall) out += frame(9, null)
+        return out
     }
 
     private fun reject(reason: String): List<ByteArray> {

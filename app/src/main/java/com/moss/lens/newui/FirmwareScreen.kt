@@ -335,7 +335,8 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
                 val sent = status.optLong("sent"); val total = status.optLong("total")
-                if (total > 0) Text("${sizeText(sent)} / ${sizeText(total)}", style = MaterialTheme.typography.labelSmall, color = LensColors.TextFaint)
+                // 眼镜重传同一分片时累计发送量会超过清单总量，显示值压在总量上，避免看着像传超了。
+                if (total > 0) Text("${sizeText(sent.coerceAtMost(total))} / ${sizeText(total)}", style = MaterialTheme.typography.labelSmall, color = LensColors.TextFaint)
             }
             status.optString("error").takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = LensColors.Danger)
