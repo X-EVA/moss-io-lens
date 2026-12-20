@@ -155,38 +155,6 @@ APK 里不带大模型，也故意不做首次启动的弹窗引导——说明�
 | --- | --- | --- |
 | ![内置包](docs/screens/firmware-builtin.png) | ![确认弹窗](docs/screens/firmware-confirm.png) | ![本地预检](docs/screens/firmware-probe.png) |
 
-### 1.6.1 修了什么
-
-1.6.0 的固件页有个致命的接线错误：页面按钮走 `runTool → executeTool`，而通用入口按设计不放行 `firmware_*`，点了只会得到「未实现的设备工具」。1.6.1 起固件页走专用入口 `runFirmwareTool`，页面与 MCP 共用同一套实现，通用 Agent 仍然没有刷写入口。
-
-同批修掉的：
-
-- **按 SHA-256 认包**：不再靠文件大小判断内置包；换包后重新核对哈希，推送前再核一次，对不上直接拒绝。
-- **逐项校验 MD5**：解包后核清单里每个 `Name/Size/Md5`，坏包在发出第一帧之前就停。
-- **版本确认**：收到 type 9 后不再立刻查版本，而是等同一副眼镜重连、确认系统版本匹配且校验通过，才标 `completed`。
-- **取消能真停**：分片超时从「每片一个休眠线程」改成可取消协程，取消后不会继续发。
-- **本地预检与设备预检分开**：`firmware_probe` 只校包、不连眼镜；`firmware_push` 才做设备侧检查。
-
-### 1.6.2 删了什么
-
-1.6.1 里有两套界面：新的 `newui/`（Monet）和更早的 `CompanionApp` 那套。查调用点发现旧的那套已经没人调用了——`CompanionApp()` 只在自己文件里出现，它的子页面（引导、配置、诊断、会话详情、助手页）也只被它调用。于是删掉整片死代码：
-
-| 删除 | 行数 |
-| --- | --- |
-| `CompanionApp.kt` | 672 |
-| `SetupScreens.kt`（引导/配置/诊断） | 592 |
-| `ConversationScreen.kt`（会话列表 + 详情） | 420 |
-| `AssistantScreen.kt`（旧助手页） | 517 |
-| `GlassesPreview.kt`（导航格预览） | 160 |
-| `CompanionContentScreen.kt` | 150 |
-| 合计 | 约 2,500 行 |
-
-`ConversationScreen.kt` 里唯一还在用的 `HistoricalSpeakerDialog`（批量更正/拆分历史发言人）挪到了 `SpeakerHistoryDialog.kt`，行为不变。
-
-保留的：`DesignTokens.kt`、`CompanionTheme.kt` 里的 `Note`/`ToolButton`/`SectionLabel` 等组件仍在被语音设置、眼镜设置页使用；`CompanionLibraryScreen.kt` 里的 `TeleprompterScreen`/`AgentServerScreen` 也还在。
-
-顺带把 1.6.1 遗留的一条 lint Hint 修掉（`FirmwareScreen` 的 `mutableStateOf(0L)` → `mutableLongStateOf`）。现在 `lintDebug` 是 **0 Error / 82 Warning / 5 Hint**。
-
 ### 2.0 改了什么
 
 **包名换了（breaking）**：`com.openrayneo.android` → `com.moss.lens`，debug 后缀 `.lens` → `.debug`，对外包名从 `com.openrayneo.android.lens` 变成 `com.moss.lens.debug`。
@@ -206,11 +174,16 @@ APK 里不带大模型，也故意不做首次启动的弹窗引导——说明�
 
 用户可见的产品名（界面文案、眼镜待机标题、日志 tag）统一从 OpenRayneo 改成 Moss。
 
-验证：146 单测 0 失败；lint 0 Error / 82 Warning / 5 Hint；模拟器上与 1.x 并存安装、启动无崩溃；返回键逐页走查（固件页→设置页、助手页→眼镜页、记忆页→眼镜页、首页双击才退）；MCP 鉴权契约（无 token 401 / GET 405 / 错路径 404）；切后台与锁屏后 MCP 仍在监听；固件页内置包预检通过（23 文件 / 19,965,046 B / 目标 1.0.8.13），163 B 假包被拦在准备阶段。
+验证：155 单测 0 失败；lint 0 Error / 82 Warning / 5 Hint；模拟器上与 1.x 并存安装、启动无崩溃；返回键逐页走查（固件页→设置页、助手页→眼镜页、记忆页→眼镜页、首页双击才退）；MCP 鉴权契约（无 token 401 / GET 405 / 错路径 404）；切后台与锁屏后 MCP 仍在监听；固件页内置包预检通过（23 文件 / 19,965,046 B / 目标 1.0.8.13），163 B 假包被拦在准备阶段。
 
-其中 7 项是**假眼镜回路测试**（`FakeGlasses`）：把蓝牙换成内存管道，其余走真实路径——真实内置固件包、真实帧编码、真实分片与文件 IO，由一个 0x09 协议对端按 preflight 顺序应答、主动索要版本/清单/分片、收齐后核对 MD5。它验证的是 **App 发出去的每一帧、每一个字节都对**：23 个文件逐字节到达对端、preflight 顺序、zip 直装、同 MD5 keep 不传、preflight 失败不发任何固件字节、对端报错中止。
+其中 16 项是**假眼镜回路测试**（`FakeGlasses`）：把蓝牙换成内存管道，其余走真实路径——真实内置固件包、真实帧编码、真实分片与文件 IO，由一个 0x09 协议对端按 preflight 顺序应答、主动索要版本/清单/分片、收齐后核对 MD5。
 
-**仍然没有设备验证的是眼镜那一侧**：真实写入、重启后能否起来、DSP 加载。软件侧已经测到头，固件能不能真刷进去仍需有人拿眼镜试。
+- 守规矩的对端（7 项）：23 个文件逐字节到达对端、preflight 顺序、zip 直装、同 MD5 keep 不传、preflight 失败不发任何固件字节、对端报错中止。
+- 不守规矩的对端（9 项）：首片重传、倒序索要、超上限/清单外/负偏移索要（都被拒绝且一个固件字节没发）、每片谎报进度、preflight 中途报错、重复发安装信号、传输中途断线、取消后收帧。
+
+它验证的是 **App 发出去的每一帧、每一个字节都对**。
+
+**仍然没有设备验证的是眼镜那一侧**：真实写入、重新上电后能否起来、DSP 加载。软件侧已经测到头，固件能不能真刷进去仍需有人拿眼镜试。
 
 ## 构建
 
