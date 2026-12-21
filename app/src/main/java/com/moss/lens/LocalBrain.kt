@@ -707,7 +707,7 @@ internal class LocalBrain(
                     return@repeat // one more chance with the same messages
                 }
                 if (toolCount == 0 && CLAIM.containsMatchIn(content)) {
-                    VoiceDiag.log("BRAIN lie detected chars=${content.length} text=${content.take(60)}")
+                    VoiceDiag.log("BRAIN lie detected chars=${content.length} text=${VoiceDiag.snippet(content)}")
                     val safe = "⚠️ 我没有真正执行这个操作（没有调用任何工具）。请再说一次，或换个说法，我会先请你确认。"
                     remember(text, safe)
                     return Reply(safe, "OK", "", base, ttfb, System.currentTimeMillis() - t0, toolCount)

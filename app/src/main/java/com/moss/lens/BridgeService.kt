@@ -150,20 +150,26 @@ internal class BridgeService : Service() {
             Thread({ MediaTunes.start(applicationContext) }, "media-tunes-init").start()
         }
         DshGateway.context = applicationContext
+        DshGateway.purgePlaintextKey()
         supervisor = ConnectionSupervisor(this, main,
             { dispatch(GlassesEvent.LinkChanged(it)) }, { devices[it.bluetooth.address] = it; notifyUI() },
-            { frame, source -> runCatching {
+            { frame, source ->
                 noteRxProtocol(frame)
-                teleprompter.observe(frame)
-                requests.receive(frame)
-                voiceTransport.receive(frame)
-                display.receive(frame, source)
+                // Each handler gets its own guard: one of them throwing used to swallow the frame
+                // for all the rest, so a parser fault on one protocol silently stopped the OTA
+                // session, the voice transport and the display from ever seeing this frame.
+                fun step(name: String, work: () -> Unit) = runCatching { work() }
+                    .onFailure { onLog("眼镜消息处理失败（$name / $source）：${it.javaClass.simpleName}：${it.message}") }
+                step("提词器") { teleprompter.observe(frame) }
+                step("设备请求") { requests.receive(frame) }
+                step("语音") { voiceTransport.receive(frame) }
+                step("显示") { display.receive(frame, source) }
                 if (frame.protocol == GlasslyWire.BUSINESS) {
-                    if (!mossFirmware.receive(frame.payload)) glassly.receive(frame.payload)
+                    step("0xF0") { if (!mossFirmware.receive(frame.payload)) glassly.receive(frame.payload) }
                 }
                 // 0x09 只用于固件升级。
-                if (frame.protocol == 0x09) ota.receive(frame)
-            }.onFailure { onLog("眼镜消息解析失败：$source") } }, ::onLog)
+                if (frame.protocol == 0x09) step("固件升级") { ota.receive(frame) }
+            }, ::onLog)
         glassly = GlasslyController(
             transport = object : GlasslyLink.Transport {
                 override fun send(payload: ByteArray, rewrite: ((ByteArray, Int) -> ByteArray)?, completion: (Result<Int>) -> Unit) {
@@ -247,9 +253,18 @@ internal class BridgeService : Service() {
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("bridge", "眼镜连接与导航", NotificationManager.IMPORTANCE_LOW))
         // MCP: the app is the capability provider; any agent is a replaceable tenant.
+        // When the settings cannot be read, generating and saving a token would write back a
+        // config holding nothing but that token and erase the saved API keys. So a failed read
+        // gets an in-memory token instead: MCP still comes up, but the external agent has to
+        // pick the real token up from the settings page once reading works again.
+        val token = runCatching { mcpToken() }.getOrElse { error ->
+            onLog("MCP 令牌读取失败，本次用临时令牌（不写入设置）：${error.message}")
+            java.util.UUID.randomUUID().toString().replace("-", "").take(24)
+        }
+        settings.readProblem?.let { onLog("设置：$it") }
         mcp = McpServer(
             port = MCP_PORT,
-            token = mcpToken(),
+            token = token,
             tools = ::mcpTools,
             call = ::mcpCall,
             log = ::onLog,
@@ -288,6 +303,18 @@ internal class BridgeService : Service() {
 
         fun stopRunning(context: android.content.Context) {
             runCatching { context.stopService(Intent(context, BridgeService::class.java)) }
+        }
+    }
+
+    /**
+     * 关掉「常驻」时由界面调用。stopService() 对一个仍被 Activity 绑定的服务不起作用，
+     * 前台通知会一直挂着，所以这里显式把前台状态撤掉；眼镜连接不动。
+     */
+    fun standDown() {
+        if (foreground) {
+            foreground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            onLog("常驻已关闭：前台服务已撤下")
         }
     }
 
@@ -451,13 +478,27 @@ internal class BridgeService : Service() {
         }
     }
 
+    /**
+     * 只有「常驻」开着才把服务起成前台服务。用户关掉常驻之后，连眼镜、启用本机 Agent 入口
+     * 都曾无条件把前台服务顶回来，等于刚关的东西又自己开了。
+     */
+    private fun ensureForeground() {
+        val resident = runCatching { settings.read().optBoolean("alwaysOn", false) }.getOrDefault(false)
+        if (resident) startForegroundService(Intent(this, BridgeService::class.java))
+        else if (foreground) {
+            foreground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            onLog("常驻已关闭：不再保活前台服务，界面退到后台后 Agent 会随服务一起停")
+        }
+    }
+
     fun scan() {
         check(!ready && state.link.phase != LinkPhase.CONNECTING && !state.disconnecting) { "请先断开当前连接" }
         devices.clear(); supervisor.scan()
     }
     fun connect(device: RayneoConnection.Device, bleOnly: Boolean) {
         check(!ready && !state.disconnecting) { "请先断开当前连接" }
-        startForegroundService(Intent(this, BridgeService::class.java))
+        ensureForeground()
         dispatch(GlassesEvent.BeginConnection)
         runCatching { supervisor.connect(device, bleOnly) }.onFailure {
             supervisor.disconnect(); onLog(it.message ?: "连接失败")
@@ -687,7 +728,7 @@ internal class BridgeService : Service() {
                 "请先授予附近设备权限，再启用本机Agent入口"
             }
             agentServer.start()
-            startForegroundService(Intent(this, BridgeService::class.java))
+            ensureForeground()
         } else agentServer.stop()
     }
     fun startTeleprompter(title: String, text: String, speed: Int, documentId: String? = null, completion: (Result<JSONObject>) -> Unit) {
@@ -768,6 +809,9 @@ internal class BridgeService : Service() {
         val input = JSONObject().put("source", request.source.name).put("wakeId", request.wakeId)
             .put("recordId", request.recordId).put("sourceRevision", request.sourceRevision).put("backfill", request.backfill)
             .put("contextKey", identity.getString("conversationKey"))
+            // Which glasses asked. An answer that comes back after a different pair has connected
+            // must not be pushed to that pair as a notification.
+            .put("askedAddress", connection.resolvedClassicAddress ?: "")
         if (request.source == ConversationSource.NATIVE && !request.backfill) {
             input.put("phoneId", identity.getString("phoneId")).put("conversationKey", identity.getString("conversationKey"))
         }
@@ -898,11 +942,12 @@ internal class BridgeService : Service() {
             autoClearFor = ref; clearAnswerTask?.let(main::removeCallbacks); clearAnswerTask = null
             dispatch(GlassesEvent.AnswerCompleted(AnswerContent(ref, question, answer), permit))
             VoiceDiag.log("STEP4 deliver branch=REALTIME")
-        } else if (state.link.phase == LinkPhase.FULL && !state.disconnecting) {
+        } else if (state.link.phase == LinkPhase.FULL && !state.disconnecting &&
+            input.optString("askedAddress") == (connection.resolvedClassicAddress ?: "")) {
             connection.sendNotification("助手", answer)
             VoiceDiag.log("STEP4 deliver branch=NOTIFICATION link=${state.link.phase} (气泡通道未命中，走了通知兜底)")
         } else {
-            VoiceDiag.log("STEP4 DROP reason=no_channel link=${state.link.phase} disconnecting=${state.disconnecting}")
+            VoiceDiag.log("STEP4 DROP reason=no_channel link=${state.link.phase} disconnecting=${state.disconnecting} asked=${input.optString("askedAddress")} live=${connection.resolvedClassicAddress ?: ""}")
         }
     }
     fun pausePrompt() { conversations.stop(); dispatch(GlassesEvent.PauseDisplay) }
@@ -1135,8 +1180,16 @@ internal class BridgeService : Service() {
                 }
                 val slice = args.optString("slice_mode").trim().ifBlank { "send" }
                 val format = args.optString("package_type").trim().ifBlank { "files" }
+                val manifestField = args.optString("manifest_field").trim()
                 if (slice !in setOf("send", "hold") || format !in setOf("files", "zip", "typed", "none", "junk")) {
                     completion(Result.failure(IllegalArgumentException("不支持的分片模式或固件包类型")))
+                    return
+                }
+                // Diagnostic knobs only in debug builds: none/junk hand the firmware an empty
+                // manifest, hold agrees the session is accepted and then sends no byte at all.
+                if (!BuildConfig.DEBUG && (slice != "send" || format !in setOf("files", "zip") || manifestField == "data")) {
+                    completion(Result.failure(IllegalArgumentException(
+                        "slice_mode=hold、package_type=typed/none/junk 与 manifest_field=data 属于诊断参数，只在 debug 构建可用")))
                     return
                 }
                 // 外部推送：绑定到用户在手机上批准的那个包。OtaPackage 会拿这个哈希核对它实际
@@ -1144,7 +1197,7 @@ internal class BridgeService : Service() {
                 val begin = { sha256: String? ->
                     ota.start(
                         archive, args.optString("version"), dryRun = probe,
-                        manifestAsData = args.optString("manifest_field").trim() == "data",
+                        manifestAsData = manifestField == "data",
                         sliceMode = slice, packageType = format,
                         expectedSha256 = sha256,
                         deviceAddress = connection.resolvedClassicAddress,
@@ -1473,8 +1526,13 @@ internal class BridgeService : Service() {
                 completion(Result.success(JSONObject().put("lyrics", curL).put("nav", curN)))
             }
             "glassly_line" -> {
-                pushGlasslyLine(args.optString("text"))
-                completion(Result.success(JSONObject().put("glasslyActive", glasslyActive).put("text", args.optString("text"))))
+                // 镜屏没开时 pushGlasslyLine 什么都不做，但这里照样回了 success，模型会以为
+                // 那行字已经显示在眼镜上。
+                if (!glasslyActive) completion(Result.failure(IllegalStateException("镜屏没有开启，这行字不会显示：先调用 hud_start")))
+                else {
+                    pushGlasslyLine(args.optString("text"))
+                    completion(Result.success(JSONObject().put("glasslyActive", true).put("text", args.optString("text"))))
+                }
             }
             "glassly_status" -> {
                 val out = JSONObject().put("active", glasslyActive)
@@ -1692,14 +1750,28 @@ internal class BridgeService : Service() {
     }
 
     /** Notes the user asked the assistant to keep ("记住 X"), newest last. */
-    fun brainNotes(): List<String> = runCatching {
+    /**
+     * refresh() runs on every state change, so the whole memory file used to be parsed on the
+     * main thread each time a packet arrived. The stamp (mtime + length) is enough to know the
+     * file has not moved since the last read.
+     */
+    private val brainNotesCache = java.util.concurrent.atomic.AtomicReference<Triple<Long, Long, List<String>>?>(null)
+
+    fun brainNotes(): List<String> {
         val f = java.io.File(filesDir, "brain_memory.jsonl")
-        if (!f.exists()) emptyList() else f.readLines()
-            .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
-            .map { it.optString("text") }
-            .filter { it.isNotBlank() }
-            .takeLast(50)
-    }.getOrDefault(emptyList())
+        if (!f.exists()) { brainNotesCache.set(null); return emptyList() }
+        val stamp = f.lastModified() to f.length()
+        brainNotesCache.get()?.let { if (it.first == stamp.first && it.second == stamp.second) return it.third }
+        val notes = runCatching {
+            f.readLines()
+                .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+                .map { it.optString("text") }
+                .filter { it.isNotBlank() }
+                .takeLast(50)
+        }.getOrDefault(emptyList())
+        brainNotesCache.set(Triple(stamp.first, stamp.second, notes))
+        return notes
+    }
 
     fun clearBrainNotes() {
         runCatching { java.io.File(filesDir, "brain_memory.jsonl").delete() }
@@ -1751,7 +1823,14 @@ internal class BridgeService : Service() {
             f.appendText(line + "\n")
         }
     }
-    private fun notifyUI() { if (initialized && !destroyed) observers.toList().forEach { it() } }
+    private fun notifyUI() {
+        if (!initialized || destroyed) return
+        // The observers read a state snapshot and hand it to the UI. Running them on whichever
+        // thread called notifyUI let a snapshot taken on a worker thread land after a newer one
+        // the main thread had just pushed, so the screen went back to an older state.
+        if (Looper.myLooper() == Looper.getMainLooper()) observers.toList().forEach { it() }
+        else main.post { if (!destroyed) observers.toList().forEach { it() } }
+    }
     private fun summary() = state.displayDescription + when (state.audio.phase) {
         AudioPhase.RECEIVING -> " · 收音中"
         AudioPhase.WAITING_PACKET, AudioPhase.WAITING_PCM -> " · 等待音频"

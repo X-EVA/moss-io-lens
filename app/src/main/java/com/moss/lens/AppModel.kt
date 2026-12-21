@@ -136,7 +136,7 @@ internal class AppModel(application: Application) : AndroidViewModel(application
     fun setAlwaysOnMode(enabled: Boolean) {
         alwaysOn = enabled
         settings.save(settings.read().put("alwaysOn", enabled))
-        if (enabled) BridgeService.ensureRunning(context) else BridgeService.stopRunning(context)
+        if (enabled) BridgeService.ensureRunning(context) else { BridgeService.stopRunning(context); bridge?.standDown() }
         main.postDelayed({ refresh() }, 300)
     }
 

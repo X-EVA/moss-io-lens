@@ -111,5 +111,20 @@ internal object CompanionTools {
         put(definition("teleprompter_seek", "实验：在当前提词文稿内跳转显示位置，不换稿、不退出页面", listOf("offset"),
             "offset" to field("integer", "高亮字节偏移"), "pageOffset" to field("integer", "页首字节偏移，省略则取offset")))
     }
-    fun mutates(name: String) = name in setOf("todo_add", "todo_update", "todo_delete", "schedule_add", "schedule_update", "schedule_delete", "device_wakeword", "device_brightness", "device_display", "dsh_key", "dsh_session")
+    /**
+     * 有副作用的工具：外部 Agent 调用时必须带稳定 request_id，用来在超时重试时去重。
+     * 这个集合原先只列了待办/日程/设备/DSH，memory_save、todo_local_done、calendar_add、
+     * show_notification、weather_push 这些同样会写东西或弹通知的工具不在里面，
+     * 模型重试一次就会写两条。
+     */
+    fun mutates(name: String) = name in setOf(
+        "todo_add", "todo_update", "todo_delete", "todo_local_done",
+        "schedule_add", "schedule_update", "schedule_delete", "calendar_add",
+        "device_wakeword", "device_brightness", "device_display",
+        "dsh_key", "dsh_session",
+        "memory_save", "memory_clear",
+        "show_notification", "weather_push", "weather_pin",
+        "glassly_line", "hud_start", "hud_stop", "mirror_start", "mirror_stop",
+        "firmware_push", "firmware_cancel",
+    )
 }

@@ -46,6 +46,13 @@ internal class FakeGlasses(
     private val errorAtType: Int = -1,
     /** type9 回两次。 */
     private val duplicateInstall: Boolean = false,
+    /**
+     * What the glasses report about the previous upgrade. Hard-coding "confirmed / idle" made
+     * every `completed` test pass without saying anything about the glasses' side, so the two
+     * refusal paths — "still validating" and "last upgrade never confirmed" — had no coverage.
+     */
+    private val validationConfirmed: Boolean = true,
+    private val validationState: String = "idle",
 ) {
     private val decoder = ProtocolCodec.StreamDecoder()
     private var sequence = 0x4000
@@ -93,8 +100,8 @@ internal class FakeGlasses(
             1 -> frame(1, JSONObject()
                 .put("OsVersion", osVersion)
                 .put("PackageTypes", JSONArray(packageTypes))
-                .put("OtaValidationConfirmed", true)
-                .put("OtaValidationState", "idle"))
+                .put("OtaValidationConfirmed", validationConfirmed)
+                .put("OtaValidationState", validationState))
             2 -> frame(2, JSONObject().put("BatteryLevel", battery))
             3 -> frame(3, JSONObject().put("Result", spaceOk))
             11 -> frame(11, JSONObject().put("Result", idle))

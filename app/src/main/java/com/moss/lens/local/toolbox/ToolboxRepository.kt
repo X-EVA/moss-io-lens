@@ -33,7 +33,9 @@ internal class ToolboxRepository(val root: File) {
 
     /** 原子写：同目录 temp 文件 + fsync + rename（§7.1）。 */
     private fun atomicWrite(file: File, content: String) {
-        val tmp = File(file.parentFile, "${file.name}.tmp")
+        // A fixed temp name let two repository instances writing the same file trample each
+        // other's temp, so one rename could publish the other's half-written content.
+        val tmp = File(file.parentFile, "${file.name}.${java.util.UUID.randomUUID()}.tmp")
         // 一次打开写流：写字节 + flush + fsync，避免二次 open 覆盖清空内容。
         java.io.FileOutputStream(tmp).use { out ->
             out.write(content.toByteArray(Charsets.UTF_8))
@@ -62,8 +64,13 @@ internal class ToolboxRepository(val root: File) {
         writeJson(itemFile, itemsJson(merged.items))
 
         writeJson(File(dir, "module.json"), module.forInstall())
-        writeJson(File(dir, "runs.json"), JSONObject().put("schemaVersion", 1).put("runs", JSONArray()))
-        writeJson(File(dir, "kv.json"), JSONObject().put("schemaVersion", 1).put("entries", JSONObject()))
+        // runs.json / kv.json hold what the user (and the agent) put into the tool: reinstalling
+        // the same id to change its code or bump its version must not wipe them. They are only
+        // created empty on a first install.
+        val runsFile = File(dir, "runs.json")
+        if (!runsFile.exists()) writeJson(runsFile, JSONObject().put("schemaVersion", 1).put("runs", JSONArray()))
+        val kvFile = File(dir, "kv.json")
+        if (!kvFile.exists()) writeJson(kvFile, JSONObject().put("schemaVersion", 1).put("entries", JSONObject()))
         writeJson(File(dir, "meta.json"), JSONObject()
             .put("installedAt", System.currentTimeMillis())
             .put("source", "generated")

@@ -18,6 +18,26 @@ import javax.crypto.spec.GCMParameterSpec
 internal class MeetingAudioStore(context: Context) {
     private val folder = File(context.filesDir, "meeting-audio").apply { mkdirs() }
     private fun file(id: String): File { require(id.matches(Regex("[A-Za-z0-9-]{1,80}"))); return File(folder, "$id.pcm.enc") }
+
+    /**
+     * 16 kHz 单声道录音每小时约 115 MB，目录从来没有上限：一周的会议能把手机存储吃满。
+     * 这两个方法只提供能力，删除一律由用户显式触发——会议录音是用户数据，不做静默清理。
+     */
+    fun usageBytes(): Long = folder.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+
+    /** 把目录压到 [maxBytes] 以下，最老的先删；返回删掉了几个文件。 */
+    fun prune(maxBytes: Long): Int {
+        val files = folder.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return 0
+        var total = files.sumOf { it.length() }
+        var removed = 0
+        for (candidate in files) {
+            if (total <= maxBytes) break
+            if (candidate.name == recordingId?.let { "$it.pcm.enc" }) continue // 正在录的不动
+            val size = candidate.length()
+            if (candidate.delete()) { total -= size; removed++ }
+        }
+        return removed
+    }
     private val secret by lazy { key() }
     private var output: DataOutputStream? = null
     private val buffer = ByteArrayOutputStream(64000)

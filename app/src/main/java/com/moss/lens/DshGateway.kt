@@ -64,12 +64,31 @@ internal object DshGateway {
         }.getOrDefault("")
     }
 
-    /** Persists a pasted key into the app sandbox so it survives upgrades without re-typing. */
+    /**
+     * The key lives in the encrypted settings entry and nowhere else. This used to also drop a
+     * plaintext copy in filesDir, which made the encryption pointless: anything that could read
+     * one sandbox file got the gateway key. Copies left by an older build are removed here.
+     */
     fun saveKey(raw: String): Boolean {
         val trimmed = raw.trim()
         val ctx = context ?: return false
         if (trimmed.isBlank()) return false
-        return runCatching { File(ctx.filesDir, KEY_NAME).writeText(trimmed) }.isSuccess
+        return runCatching {
+            listOf(File(ctx.filesDir, KEY_NAME), File(ctx.getExternalFilesDir("dsh"), KEY_NAME))
+                .filter { it.isFile }
+                .forEach { it.delete() }
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Drops any plaintext key file an older build left behind. Called once at service start. */
+    fun purgePlaintextKey() {
+        val ctx = context ?: return
+        runCatching {
+            listOf(File(ctx.filesDir, KEY_NAME), File(ctx.getExternalFilesDir("dsh"), KEY_NAME))
+                .filter { it.isFile }
+                .forEach { it.delete() }
+        }
     }
 
     /**

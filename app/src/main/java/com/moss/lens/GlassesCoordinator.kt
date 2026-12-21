@@ -72,7 +72,12 @@ internal object GlassesCoordinator {
             }
             is GlassesEvent.MirrorFrame -> {
                 // Local mirror page: rendered on the prompt page (0x17), which persists.
-                setIntent(DisplayIntent.Mirror(event.frame))
+                // A refreshed frame is the same page with new pixels. Going through setIntent
+                // bumped the revision and revoked the permit of an answer that was still being
+                // composed, so the reply fell back to a notification instead of the glasses.
+                // The repaint still happens below: target(state) compares the content.
+                if (state.intent is DisplayIntent.Mirror) state = state.copy(intent = DisplayIntent.Mirror(event.frame))
+                else setIntent(DisplayIntent.Mirror(event.frame))
             }
             GlassesEvent.StopMirror -> if (state.intent is DisplayIntent.Mirror) setIntent(DisplayIntent.Idle)
             GlassesEvent.StopNavigation -> {

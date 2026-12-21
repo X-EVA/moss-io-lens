@@ -26,7 +26,17 @@ internal class ConversationASR(config: JSONObject,
     private var finishing = false
     private var ended = false
     private var finishSent = false
-    private val seen = mutableSetOf<String>()
+    /**
+     * Dedup of sentence ids. A long meeting used to grow this without bound; only the recent
+     * ones matter, because a sentence that old will never be re-sent on the same socket.
+     */
+    private val seen = object : java.util.LinkedHashSet<String>() {
+        override fun add(element: String): Boolean {
+            val added = super.add(element)
+            if (size > 4096) { val first = iterator(); first.next(); first.remove() }
+            return added
+        }
+    }
 
     @Synchronized fun start() {
         local?.let { it.start(); return }

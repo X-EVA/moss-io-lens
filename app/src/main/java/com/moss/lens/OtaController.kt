@@ -73,6 +73,23 @@ internal class OtaController(
     private var archiveSha256: String? = null
     private var probeResult: ((JSONObject) -> Unit)? = null
 
+    /**
+     * Evidence that a session was in flight when the process went away. Written at type9 and
+     * removed whenever the session finishes, so it survives only a kill: the in-memory state
+     * cannot tell the next process that the glasses may be mid-install.
+     */
+    private val inFlightFile = File(cacheDir, "ota-in-flight.json")
+
+    /** The session this process found on disk and did not start itself; null when there was none. */
+    @Volatile var interrupted: JSONObject? = null
+        private set
+
+    init {
+        interrupted = runCatching { inFlightFile.takeIf { it.exists() }?.let { JSONObject(it.readText()) } }.getOrNull()
+        // Read once, then clear: it is a prompt for the user, not a state to keep re-reporting.
+        runCatching { inFlightFile.delete() }
+    }
+
     /** 同时写一份到 external files 的 ota.log：vivo 的 logcat 缓冲太短，排查时经常抓不到。 */
     private fun log(line: String) {
         logSink(line)
@@ -335,7 +352,7 @@ internal class OtaController(
             4 -> if (awaitType == 4) onStartAck(json)
             5 -> if (awaitType == 5) onVersionRequest()
             6 -> if (awaitType == 6) onManifestRequest(json)
-            7 -> if (awaitType == 7) sendChunk(json)
+            7 -> if (awaitType == 7) scope.launch { sendChunk(json) }
             8 -> if (awaitType == 7) progress = (json?.optInt("Progress", progress) ?: progress).coerceIn(0, 100)
             9 -> if (awaitType == 7) {
                 generation++ // 重启导致的旧分片发送回调不能终止安装确认。
@@ -346,6 +363,11 @@ internal class OtaController(
                 // 同版本重刷时，旧系统也会回报相同版本。必须等断线重连。
                 awaitType = 0
                 installDeadline = now() + OTA_REBOOT_WAIT_MS
+                runCatching {
+                    inFlightFile.writeText(JSONObject()
+                        .put("device", device ?: "").put("version", version)
+                        .put("run", run).put("at", System.currentTimeMillis()).toString())
+                }
                 armWatchdogMs(0, OTA_REBOOT_WAIT_MS)
             }
             10 -> fail("固件侧报错 errcode=${json?.optString("errcode")}", notifyDevice = false)
@@ -418,7 +440,7 @@ internal class OtaController(
         armWatchdog(7, 60)
     }
 
-    private fun sendChunk(json: JSONObject?) {
+    private suspend fun sendChunk(json: JSONObject?) {
         val name = json?.optString("Name").orEmpty()
         val start = json?.optString("Start")?.toIntOrNull() ?: -1
         val size = json?.optString("Size")?.toIntOrNull() ?: 0
@@ -436,10 +458,14 @@ internal class OtaController(
             log("【探测结论】固件已接受本次会话：请求 $name @$start +$size。hold 模式，未发送任何字节。")
             return
         }
-        val buffer = ByteArray(size)
-        try {
-            RandomAccessFile(file, "r").use { it.seek(start.toLong()); it.readFully(buffer) }
+        // The slice is read off the main thread: receive() runs on it, and a 64 KB read per
+        // request there stalls every other frame handler for the whole transfer.
+        val buffer = try {
+            withContext(io) {
+                ByteArray(size).also { RandomAccessFile(file, "r").use { raf -> raf.seek(start.toLong()); raf.readFully(it) } }
+            }
         } catch (t: Throwable) { fail("读分片失败 $name@$start：${t.message}"); return }
+        if (!running) return
         sentBytes += size
         progress = (sentBytes * 100 / totalBytes.coerceAtLeast(1)).coerceAtMost(100).toInt()
         send(7, JSONObject().put("Name", name).put("Start", start).put("Size", size), buffer)
@@ -455,9 +481,12 @@ internal class OtaController(
 
     fun cancel() {
         if (!running) return
+        // Tell the glasses before dropping the session: otherwise they sit on the transfer page
+        // waiting for slices that will never come.
+        if (awaitType in 4..7) runCatching { send(10, JSONObject().put("errcode", "用户中止")) }
         preparing?.cancel()
         finish("cancelled")
-        log(if (installSeen) "已停止等待版本确认，眼镜可能仍在安装" else "固件升级已取消（眼镜可能仍停在传输页）")
+        log(if (installSeen) "已停止等待版本确认，眼镜可能仍在安装" else "固件升级已取消（已通知眼镜退出传输页）")
     }
 
     fun close() {
@@ -480,6 +509,9 @@ internal class OtaController(
         stage = next
         awaitType = 0
         running = false
+        runCatching { inFlightFile.delete() }
+        // The unpacked package is ~31 MB and nothing reads it after the session ends.
+        scope.launch { withContext(io) { runCatching { File(cacheDir, "ota").deleteRecursively() } } }
         val callback = probeResult
         probeResult = null
         callback?.invoke(status())

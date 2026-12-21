@@ -120,6 +120,26 @@ class OtaEvidenceTest {
         }
     }
 
+    @Test fun glassesStillValidatingTheLastUpgradeRefuseTheSession() {
+        // The fake used to answer "confirmed / idle" unconditionally, so nothing pinned the two
+        // preflight refusals the real glasses can make.
+        val ota = use(FakeGlasses(validationState = "validating"))
+        assertTrue(ota.start(bundled, BuiltinFirmware.VERSION, deviceAddress = "A"))
+        pump()
+        assertEquals("failed", ota.stage)
+        assertTrue(ota.error!!.contains("校验"))
+        assertEquals(0L, ota.status().getLong("sent"))
+    }
+
+    @Test fun anUnconfirmedPreviousUpgradeRefusesTheSession() {
+        val ota = use(FakeGlasses(validationConfirmed = false))
+        assertTrue(ota.start(bundled, BuiltinFirmware.VERSION, deviceAddress = "A"))
+        pump()
+        assertEquals("failed", ota.stage)
+        assertTrue(ota.error!!.contains("尚未确认"))
+        assertEquals(0L, ota.status().getLong("sent"))
+    }
+
     @Test fun theVerdictOfASessionDoesNotFollowWhicheverGlassesAreConnected() {
         val r111 = MossFirmwareState(checked = true, found = true, kind = "glassly", firmwareVersion = BuiltinFirmware.IDENT)
         val stock = MossFirmwareState(checked = true, found = false, kind = "stock")

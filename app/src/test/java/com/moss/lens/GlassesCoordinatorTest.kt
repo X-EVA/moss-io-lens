@@ -157,6 +157,28 @@ class GlassesCoordinatorTest {
     }
 
     @Test
+    fun aRefreshedMirrorFrameDoesNotRevokeAPendingAnswerPermit() {
+        var state = GlassesState(link = LinkState(LinkPhase.FULL, "已连接"))
+        state = GlassesCoordinator.reduce(state, GlassesEvent.MirrorFrame("第一帧")).state
+        val ref = AnswerRef(AnswerSource.MOBILE_AGENT, 11)
+        state = GlassesCoordinator.reduce(state, GlassesEvent.AnswerRequested(ref)).state
+        val permit = checkNotNull(state.answerPermit)
+
+        // The mirror repaints while the answer is still being composed. Going through setIntent
+        // here bumped the revision and dropped the permit, so the reply ended up as a phone
+        // notification even though the glasses were connected.
+        val refreshed = GlassesCoordinator.reduce(state, GlassesEvent.MirrorFrame("第二帧"))
+        assertEquals(DisplayIntent.Mirror("第二帧"), refreshed.state.intent)
+        assertEquals(permit, refreshed.state.answerPermit)
+
+        val completed = GlassesCoordinator.reduce(
+            refreshed.state,
+            GlassesEvent.AnswerCompleted(AnswerContent(ref, "现在几点", "下午三点"), permit),
+        )
+        assertEquals(DisplayIntent.Answer(ref, ReturnTarget.IDLE), completed.state.intent)
+    }
+
+    @Test
     fun closeTimeoutBlocksAutomaticReopenLoop() {
         val state = GlassesState(
             intent = DisplayIntent.PromptStandby,

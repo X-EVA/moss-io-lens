@@ -59,6 +59,8 @@ internal class GlasslyController(
     private val queryRounds = AtomicInteger()
     /** One per [start]: a loop that was stopped must not come back to life when the next one starts. */
     private val loopId = AtomicInteger()
+    /** False while the phone link is down; the loop then polls nothing and paints nothing. */
+    @Volatile private var linkUp = true
 
     var active: Boolean = false; private set
     val pageOpen get() = link.pageOpen
@@ -112,6 +114,7 @@ internal class GlasslyController(
      */
     fun disconnected() {
         linkEpoch.incrementAndGet()
+        linkUp = false
     }
 
     /**
@@ -121,6 +124,7 @@ internal class GlasslyController(
      */
     fun connected() {
         linkEpoch.incrementAndGet()
+        linkUp = true
     }
 
     /** Worker thread. Drops what belongs to an earlier connection; true when something was dropped. */
@@ -225,6 +229,10 @@ internal class GlasslyController(
         var nextAttempt = 0L
         while (running && loopId.get() == id) {
             val now = System.currentTimeMillis()
+            // Nothing to paint while the link is down: polling the plugin would keep fetching
+            // directions for glasses that are not listening, and the first frame back would be
+            // for a connection whose page no longer exists.
+            if (!linkUp) { Thread.sleep(POLL_MS); continue }
             try {
                 if (adoptLink()) {
                     // Another connection: the old page and IDENT are gone; ask at once.
@@ -249,6 +257,9 @@ internal class GlasslyController(
                     lastKeepalive = now
                 }
                 val content = compose(fetch())
+                // stop() may have landed while fetch() was in flight: a late frame must not
+                // reopen the page the user just switched off.
+                if (!running || loopId.get() != id) break
                 if (content.signature != lastSig) {
                     val canvas = painter.draw(content)
                     val bitmap = painter.preview(canvas)

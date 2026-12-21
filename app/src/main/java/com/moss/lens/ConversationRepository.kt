@@ -6,6 +6,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -19,10 +20,19 @@ import javax.crypto.spec.GCMParameterSpec
 internal class ConversationRepository(context: Context) {
     private val folder = File(context.filesDir, "conversations").apply { mkdirs() }
     private val alias = "openrayneo.conversations"
-    var people = read("people")?.optJSONArray("people")?.let { a -> List(a.length()) { VoicePerson.parse(a.getJSONObject(it)) } } ?: emptyList()
+    // One unreadable file must not take the whole service down: BridgeService constructs this in
+    // onCreate, so a throw here means the app cannot start at all. Skip the bad file and say so.
+    var people = runCatching { read("people")?.optJSONArray("people")?.let { a -> List(a.length()) { VoicePerson.parse(a.getJSONObject(it)) } } }
+        .onFailure { Log.w("Moss", "人物库损坏，本次按空处理：${it.javaClass.simpleName}") }
+        .getOrNull() ?: emptyList()
         private set
     var records: List<ConversationRecord> = folder.listFiles().orEmpty().filter { it.name.startsWith("session-") && it.name.endsWith(".enc") }
-        .map { ConversationRecord.parse(checkNotNull(read(it.name.removeSuffix(".enc")))) }.sortedByDescending { it.createdAt }
+        .mapNotNull { file ->
+            runCatching { ConversationRecord.parse(checkNotNull(read(file.name.removeSuffix(".enc")))) }
+                .onFailure { Log.w("Moss", "会话记录损坏已跳过：${file.name}（${it.javaClass.simpleName}）") }
+                .getOrNull()
+        }
+        .sortedByDescending { it.createdAt }
         private set
 
     private var sequence = (records.map { it.changeSequence } + people.map { it.changeSequence }).maxOrNull() ?: 0L

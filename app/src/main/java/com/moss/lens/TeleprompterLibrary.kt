@@ -17,7 +17,13 @@ internal data class TeleprompterState(val documents: List<JSONObject> = emptyLis
     val paused: Boolean = false, val busy: Boolean = false, val notice: String = "保存稿件后发送到眼镜")
 internal class TeleprompterLibrary(context: Context, private val requests: GlassesRequests, private val changed: () -> Unit) {
     private val folder = File(context.filesDir, "scripts").apply { mkdirs() }
-    @Volatile var state = TeleprompterState(documents = folder.listFiles().orEmpty().filter { it.extension == "json" }.map { JSONObject(it.readText()) }); private set
+    // BridgeService constructs this in onCreate, so a throw here means the app cannot start at
+    // all. One unparseable script file must not be able to do that: skip it and say which.
+    @Volatile var state = TeleprompterState(documents = folder.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull { file ->
+        runCatching { JSONObject(file.readText()) }
+            .onFailure { Log.w("Moss", "提词文件损坏已跳过：${file.name}（${it.javaClass.simpleName}）") }
+            .getOrNull()
+    }); private set
     private val messages = LinkedBlockingQueue<Pair<Int, JSONObject>>(64)
     private val transfer = LinkedBlockingQueue<WireFields.Value>(64)
     @Volatile private var task: String? = null

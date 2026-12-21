@@ -6,12 +6,20 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** One device-operation queue for both UI and Agent calls; wire callbacks remain on the main thread. */
 internal class GlassesRequests(private val main: Handler, private val write: (ByteArray, (Result<Unit>) -> Unit) -> Unit) {
     private val worker = Executors.newSingleThreadExecutor()
+    /**
+     * Serialises the wire exchanges. `request`/`sendRaw` only checked "not the main thread" and
+     * then overwrote the single `pending` slot, so a second caller from another thread took the
+     * slot and the first one's reply woke nobody until it timed out. It has to be its own
+     * executor: [perform] runs on [worker] and calls into this, so sharing one would deadlock.
+     */
+    private val wire = Executors.newSingleThreadExecutor()
     @Volatile private var generation = 0
     private var operationGeneration = 0
     private var schedulingAllowed: () -> Boolean = { true }
@@ -37,8 +45,12 @@ internal class GlassesRequests(private val main: Handler, private val write: (By
     fun request(protocol: Int, type: Int, body: JSONObject, wait: Boolean = true,
                 matches: (Int, JSONObject) -> Boolean = { reply, _ -> reply == type }): JSONObject? {
         check(Looper.myLooper() != Looper.getMainLooper()) { "设备请求不能阻塞界面" }
-        val operation = Pending(protocol, matches, CountDownLatch(1))
         val token = operationGeneration; val allowed = operationAllowed
+        return onWire { exchange(protocol, type, body, wait, matches, token, allowed) }
+    }
+    private fun exchange(protocol: Int, type: Int, body: JSONObject, wait: Boolean,
+                         matches: (Int, JSONObject) -> Boolean, token: Int, allowed: () -> Boolean): JSONObject? {
+        val operation = Pending(protocol, matches, CountDownLatch(1))
         main.post {
             if (token != generation || !allowed()) { operation.error = IllegalStateException("设备连接已切换，旧操作已取消"); operation.latch.countDown(); return@post }
             pending = operation
@@ -56,6 +68,9 @@ internal class GlassesRequests(private val main: Handler, private val write: (By
     fun sendRaw(frame: ByteArray) {
         check(Looper.myLooper() != Looper.getMainLooper())
         val token = operationGeneration; val allowed = operationAllowed
+        onWire { sendAndWait(frame, token, allowed) }
+    }
+    private fun sendAndWait(frame: ByteArray, token: Int, allowed: () -> Boolean) {
         val latch = CountDownLatch(1); var error: Throwable? = null
         main.post {
             if (token != generation || !allowed()) { error = IllegalStateException("连接已切换，传输取消"); latch.countDown(); return@post }
@@ -64,6 +79,12 @@ internal class GlassesRequests(private val main: Handler, private val write: (By
         }
         check(latch.await(6, TimeUnit.SECONDS)) { "数据发送超时" }
         error?.let { throw it }
+    }
+    /** Runs one wire exchange on the single wire thread and hands the caller its outcome or its throw. */
+    private fun <T> onWire(work: () -> T): T = try {
+        wire.submit(work).get()
+    } catch (error: ExecutionException) {
+        throw (error.cause ?: error)
     }
     fun receive(frame: ProtocolCodec.Frame) {
         if (frame.protocol !in setOf(0x0f, 0x16, 0x14, 0x0e)) return
@@ -76,5 +97,5 @@ internal class GlassesRequests(private val main: Handler, private val write: (By
         }
     }
     fun disconnected() { generation++; pending?.let { it.error = IllegalStateException("眼镜连接已断开"); it.latch.countDown() }; pending = null }
-    fun close() { disconnected(); worker.shutdownNow() }
+    fun close() { disconnected(); worker.shutdownNow(); wire.shutdownNow() }
 }

@@ -81,7 +81,7 @@ internal fun MonetMemoryPage(model: AppModel) {
             ) {
                 Icon(Icons.Outlined.Storage, null, tint = p.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
-                Text("本地加密存储", style = MaterialTheme.typography.labelMedium, color = p.ink, modifier = Modifier.weight(1f))
+                Text("本地存储（未加密）", style = MaterialTheme.typography.labelMedium, color = p.ink, modifier = Modifier.weight(1f))
                 Text("仅此设备", style = MaterialTheme.typography.labelSmall, color = p.inkSoft)
             }
         }

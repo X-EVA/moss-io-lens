@@ -97,7 +97,17 @@ class ReminderEngine(
     private val leadsMinutes: List<Int> = listOf(20, 5),
     private val tz: TimeZone = TimeZone.getDefault(),
 ) {
-    private val fired = HashSet<String>()
+    /**
+     * "已经提醒过"的标记。ReminderDesk 每 60 秒扫一次未来 24 小时，这个集合在整个进程
+     * 生命周期里只增不减：日历事件换一轮就全换新 id，旧 id 永远留在里面。
+     */
+    private val fired = object : LinkedHashSet<String>() {
+        override fun add(element: String): Boolean {
+            val added = super.add(element)
+            if (size > 2048) { val first = iterator(); first.next(); first.remove() }
+            return added
+        }
+    }
 
     fun poll(raw: List<CalEvent>, nowMs: Long): List<Reminder> {
         val out = mutableListOf<Reminder>()
