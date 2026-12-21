@@ -9,6 +9,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Keeps a Glassly page alive on the lens and repaints it only when the content changes.
@@ -44,10 +45,20 @@ internal class GlasslyController(
     @Volatile private var assistant = ""
     @Volatile private var lastSig = ""
     @Volatile private var lastStatus = ""
-    /** The phone link was lost: whatever the link remembers belongs to the old connection. */
-    @Volatile private var sessionStale = false
-    /** The loop's IDENT queries that have ended, answered or not. Written by the loop only. */
-    @Volatile private var queryRounds = 0
+    /**
+     * Counts the changes of the phone link (lost, made). What the [link] holds — page, zlib
+     * context, IDENT — belongs to the connection it was learned on, so everything here is tagged
+     * with the count it was valid for. Bumped on the main thread, read by the worker.
+     */
+    private val linkEpoch = AtomicInteger()
+    /** The link count whose state the [link] holds now. Worker thread only writes it. */
+    @Volatile private var adoptedEpoch = 0
+    /** The link count on which an IDENT query last ended, answered or not. Worker thread only writes it. */
+    @Volatile private var askedEpoch = -1
+    /** IDENT queries that have ended, answered or not. */
+    private val queryRounds = AtomicInteger()
+    /** One per [start]: a loop that was stopped must not come back to life when the next one starts. */
+    private val loopId = AtomicInteger()
 
     var active: Boolean = false; private set
     val pageOpen get() = link.pageOpen
@@ -66,12 +77,17 @@ internal class GlasslyController(
         if (running) { setFeatures(lyrics, nav); return }
         lyricsOn = lyrics
         navOn = nav
+        val id = loopId.incrementAndGet()
         running = true
         active = true
         lastSig = ""
         failures = 0
         log("Glassly 镜屏开始启动（歌词=$lyrics 导航=$nav）")
-        worker.execute { loop() }
+        runCatching { worker.execute { loop(id) } }.onFailure {
+            // close() was called: the service is going away.
+            running = false
+            active = false
+        }
     }
 
     fun stop() {
@@ -95,8 +111,42 @@ internal class GlasslyController(
      * another pair), so the loop drops them and asks again before it paints.
      */
     fun disconnected() {
-        sessionStale = true
+        linkEpoch.incrementAndGet()
     }
+
+    /**
+     * The phone link is up again. The backoff of the failed attempts while it was away is dropped
+     * and the glasses are asked at once, so whoever wants to know what is connected now
+     * ([probeIdent]) gets this connection's answer in time.
+     */
+    fun connected() {
+        linkEpoch.incrementAndGet()
+    }
+
+    /** Worker thread. Drops what belongs to an earlier connection; true when something was dropped. */
+    private fun adoptLink(): Boolean {
+        val epoch = linkEpoch.get()
+        if (epoch == adoptedEpoch) return false
+        // Close first, then publish: nobody may see the new count with the old IDENT.
+        link.close()
+        adoptedEpoch = epoch
+        return true
+    }
+
+    /** Worker thread. One IDENT query, credited to the connection it was asked on. */
+    private fun ask(): GlasslyWire.Ident? {
+        val epoch = adoptedEpoch
+        try {
+            return link.query()
+        } finally {
+            // A query that straddles a link change says nothing about the new connection.
+            if (linkEpoch.get() == epoch) askedEpoch = epoch
+            queryRounds.incrementAndGet()
+        }
+    }
+
+    /** The IDENT of the glasses connected now; null when they have not answered on this connection. */
+    private fun freshIdent(): GlasslyWire.Ident? = if (askedEpoch == linkEpoch.get()) link.ident else null
 
     /** Service teardown: the loop ends at its next turn and the worker takes no more work. */
     fun close() {
@@ -132,24 +182,32 @@ internal class GlasslyController(
      * Blocking — call it off the main thread.
      */
     fun probeIdent(): GlasslyWire.Ident? {
-        if (running) {
-            // An IDENT the loop got on this connection is the answer.
-            if (!sessionStale) link.ident?.let { return it }
-            // Otherwise wait for its next QUERY to end, answered or not: neither the previous
-            // connection's glasses nor "no Glassly" a moment before the answer arrives is right.
-            val round = queryRounds
-            val deadline = System.currentTimeMillis() + PROBE_WAIT_MS
-            while (running && (sessionStale || queryRounds == round) && System.currentTimeMillis() < deadline) {
-                try { Thread.sleep(100) } catch (_: InterruptedException) { return null }
+        val deadline = System.currentTimeMillis() + PROBE_WAIT_MS
+        if (!running) {
+            // Nobody owns the link: ask here, on the worker.
+            val asked = runCatching {
+                worker.submit(java.util.concurrent.Callable { adoptLink(); ask() })
+            }.getOrNull() ?: return null
+            try {
+                return asked.get(PROBE_WAIT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: java.util.concurrent.TimeoutException) {
+                // A loop got onto the worker first and owns the link now; its answer is used below.
+                asked.cancel(false)
+            } catch (_: Exception) {
+                return null
             }
-            return if (sessionStale) null else link.ident
         }
-        return runCatching {
-            worker.submit(java.util.concurrent.Callable {
-                if (sessionStale) { sessionStale = false; link.close() }
-                link.query()
-            }).get(PROBE_WAIT_MS, TimeUnit.MILLISECONDS)
-        }.getOrNull()
+        // The loop owns the link. An IDENT it got on this connection is the answer.
+        freshIdent()?.let { return it }
+        // Otherwise wait until it has asked on this connection — answered or not — after now:
+        // neither the previous connection's glasses nor "no Glassly" a moment before the answer
+        // arrives is right.
+        val round = queryRounds.get()
+        while (running && System.currentTimeMillis() < deadline) {
+            if (askedEpoch == linkEpoch.get() && (link.ident != null || queryRounds.get() != round)) break
+            try { Thread.sleep(100) } catch (_: InterruptedException) { return null }
+        }
+        return freshIdent()
     }
 
     /** Paints the current content locally without touching the glasses (layout check). */
@@ -163,15 +221,13 @@ internal class GlasslyController(
 
     // ---- worker -------------------------------------------------------------
 
-    private fun loop() {
+    private fun loop(id: Int) {
         var nextAttempt = 0L
-        while (running) {
+        while (running && loopId.get() == id) {
             val now = System.currentTimeMillis()
             try {
-                if (sessionStale) {
-                    // New connection: forget the old page and IDENT, and ask at once.
-                    sessionStale = false
-                    link.close()
+                if (adoptLink()) {
+                    // Another connection: the old page and IDENT are gone; ask at once.
                     lastSig = ""
                     failures = 0
                     nextAttempt = 0L
@@ -179,8 +235,7 @@ internal class GlasslyController(
                 if (!link.pageOpen) {
                     if (now >= nextAttempt) {
                         report("打开页面…")
-                        val found = try { link.query() } finally { queryRounds++ }
-                        found ?: throw IllegalStateException("眼镜未应答 IDENT")
+                        ask() ?: throw IllegalStateException("眼镜未应答 IDENT")
                         link.openPage()
                         link.onGesture = { gesture -> log("镜屏手势：${gesture.label}") }
                         lastKeepalive = System.currentTimeMillis()

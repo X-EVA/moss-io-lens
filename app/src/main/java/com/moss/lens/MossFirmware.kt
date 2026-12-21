@@ -121,14 +121,17 @@ internal class MossFirmware(
 
     /** Sends the versioned query on a worker thread; safe to call from the main thread. */
     fun refresh() {
-        if (closed || state.busy) return
+        // The generation and the busy flag change together, under the same lock as
+        // [disconnected]: otherwise a disconnect in between leaves busy=true with nobody to
+        // clear it, and every later refresh() returns at the first line.
         val gen = synchronized(lock) {
+            if (closed || state.busy) return
             generation++
             pending = true
             reply = null
+            state = state.copy(busy = true, notice = "正在检测 Moss 扩展…")
             generation
         }
-        state = state.copy(busy = true, notice = "正在检测 Moss 扩展…")
         changed()
         worker.execute {
             try {
@@ -136,19 +139,37 @@ internal class MossFirmware(
                 val found = if (sent) awaitReply() else null
                 if (closed || generation != gen) return@execute
                 val next = found ?: glasslyState() ?: stockState()
-                synchronized(lock) { pending = false }
-                state = next.copy(busy = false)
+                // glasslyState() can take seconds. If the link was lost meanwhile, this answer
+                // belongs to the previous connection and must not be published for the new one.
+                synchronized(lock) {
+                    if (closed || generation != gen) return@execute
+                    pending = false
+                    state = next.copy(busy = false)
+                }
                 log("STEP_MOSS_FW kind=${next.kind} proto=${next.protocolVersion} ver=${next.firmwareVersion} build=${next.build} caps=${next.capabilities}")
                 changed()
             } catch (error: Exception) {
-                if (closed || generation != gen) return@execute
-                synchronized(lock) { pending = false }
-                state = stockState().copy(
-                    notice = "Moss 扩展检测失败：${error.message ?: error.javaClass.simpleName}"
-                )
+                synchronized(lock) {
+                    if (closed || generation != gen) return@execute
+                    pending = false
+                    state = stockState().copy(
+                        notice = "Moss 扩展检测失败：${error.message ?: error.javaClass.simpleName}"
+                    )
+                }
                 changed()
             }
         }
+    }
+
+    /**
+     * The glasses are fully connected: ask them. A probe still running from before — started by
+     * hand while nothing was connected, or on the previous connection — is discarded first;
+     * otherwise [refresh] would return at once ("busy") and that probe's answer would be
+     * published as if it came from these glasses.
+     */
+    fun connected() {
+        disconnected()
+        refresh()
     }
 
     /** Replies from the glasses (business 0xF0 payloads); true when it belongs to Moss. */
@@ -168,9 +189,9 @@ internal class MossFirmware(
             generation++
             pending = false
             reply = null
+            state = MossFirmwareState()
             lock.notifyAll()
         }
-        state = MossFirmwareState()
         changed()
     }
 
