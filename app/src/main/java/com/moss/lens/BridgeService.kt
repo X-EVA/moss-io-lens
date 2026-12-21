@@ -685,8 +685,13 @@ internal class BridgeService : Service() {
         dispatch(GlassesEvent.StopMirror)
     }
 
-    /** From the Activity: while the App is not in front the lens belongs to the stock launcher. */
-    fun setForeground(value: Boolean) {
+    /**
+     * From the Activity: while the App is not in front the lens belongs to the stock launcher.
+     *
+     * Not named `setForeground`: `Service.setForeground(boolean)` is final in the framework, and a
+     * collision is a LinkageError at class load — the whole App refused to start.
+     */
+    fun setLensForeground(value: Boolean) {
         if (::glassly.isInitialized) glassly.setForeground(value)
     }
 

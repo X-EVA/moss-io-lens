@@ -316,13 +316,13 @@ internal class MainActivity : ComponentActivity() {
         model.refreshPermissions()
         model.refreshBatteryState()
         // 镜屏是单图层：前台才归 App，后台让回原厂桌面，否则两边同时重绘会闪。
-        runCatching { model.service().setForeground(true) }
+        runCatching { model.service().setLensForeground(true) }
         // M2：回前台恢复平台计时（切后台 pauseAll 保留状态，见 v1.2 §7.3）。
         com.moss.lens.local.TimerService.resumeAll()
     }
 
     override fun onPause() {
-        runCatching { model.service().setForeground(false) }
+        runCatching { model.service().setLensForeground(false) }
         // 后台常驻开着时计时继续跑（前台服务在盯着），只有关掉常驻才按老逻辑暂停。
         if (!model.alwaysOn) com.moss.lens.local.TimerService.pauseAll()
         super.onPause()
