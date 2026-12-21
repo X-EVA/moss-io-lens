@@ -107,13 +107,40 @@ internal object VoiceModelStore {
         return if (local.isFile && local.length() > 0) local.absolutePath else "$DIR/$name"
     }
 
-    fun available(context: Context, name: String): Boolean {
-        val local = file(context, name)
-        if (local.isFile && local.length() > 0) return true
-        return runCatching {
-            context.assets.open("$DIR/$name").use { it.read() >= 0 }
-        }.getOrDefault(false)
+    /** Where a model really comes from. Loaders must pick the matching AssetManager, see SherpaEngines. */
+    enum class Origin { FILE, ASSET, MISSING }
+
+    /**
+     * A local file only counts as usable when its size matches the manifest. A truncated or
+     * zero-length leftover would otherwise reach sherpa-onnx, which treats an unreadable model as
+     * fatal and kills the process from native code (no Java stack, no tombstone).
+     */
+    internal fun resolveOrigin(length: Long, expected: Long, assetExists: Boolean): Origin {
+        val usable = length > 0 && (expected <= 0 || length == expected)
+        return when {
+            usable -> Origin.FILE
+            assetExists -> Origin.ASSET
+            else -> Origin.MISSING
+        }
     }
+
+    fun origin(context: Context, name: String): Origin {
+        val local = file(context, name)
+        val length = if (local.isFile) local.length() else 0L
+        val expected = PACKS.asSequence().flatMap { it.assets.asSequence() }
+            .firstOrNull { it.name == name }?.bytes ?: 0L
+        val resolved = resolveOrigin(length, expected, assetExists(context, name))
+        if (length > 0 && resolved != Origin.FILE) {
+            Log.w(TAG, "模型 $name 大小异常（$length / $expected），本次不走本地副本")
+        }
+        return resolved
+    }
+
+    fun available(context: Context, name: String): Boolean = origin(context, name) != Origin.MISSING
+
+    private fun assetExists(context: Context, name: String): Boolean = runCatching {
+        context.assets.open("$DIR/$name").use { true }
+    }.getOrDefault(false)
 
     fun installed(context: Context, pack: Pack): Boolean =
         pack.assets.all { available(context, it.name) }

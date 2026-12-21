@@ -17,9 +17,17 @@ internal class SpeakerEngine(context: Context, private val people: () -> List<Vo
         const val DEFAULT_THRESHOLD = 0.5f
     }
     private val app = context.applicationContext
+    private val assets = app.assets
+    private val speakerOrigin = VoiceModelStore.origin(app, "campplus-zh-16k.onnx")
+    private val segmentationOrigin = VoiceModelStore.origin(app, "segmentation.onnx")
+    private val vadOrigin = VoiceModelStore.origin(app, "silero-vad.onnx")
     /** CAM++ is a separate download now; without it we can still split audio, just not name anyone. */
-    private val extractorReady = VoiceModelStore.available(app, "campplus-zh-16k.onnx")
-    private val diarizationReady = extractorReady && VoiceModelStore.available(app, "segmentation.onnx")
+    private val extractorReady = speakerOrigin != VoiceModelStore.Origin.MISSING
+    // Diarization feeds both of its models through one AssetManager, so they must come from the
+    // same place. A split pair (one file, one asset) would send an absolute path into the asset
+    // reader, and sherpa-onnx answers that by aborting the process from native code.
+    private val diarizationReady = extractorReady &&
+        segmentationOrigin != VoiceModelStore.Origin.MISSING && segmentationOrigin == speakerOrigin
     data class Evidence(val beginMS: Long, val endMS: Long, val speaker: String,
                         val personId: String?, val score: Float?, val mixed: Boolean, val embedding: FloatArray?)
     data class Assignment(val speaker: String = "未知", val personId: String? = null,
@@ -29,12 +37,23 @@ internal class SpeakerEngine(context: Context, private val people: () -> List<Vo
     // Emulator: sherpa-onnx has no x86_64 natives. Fields are lazy so the constructor stays
     // harmless, and every entry point below early-returns while [nativeOff] is true.
     private val nativeOff = EmulatorDetect.isEmulator
-    private val extractor by lazy { SpeakerEmbeddingExtractor(context.applicationContext.assets,
-        SpeakerEmbeddingExtractorConfig(VoiceModelStore.path(app, "campplus-zh-16k.onnx"), numThreads = 1)) }
-    private val vad by lazy { Vad(context.applicationContext.assets, VadModelConfig(
+    /**
+     * sherpa-onnx chooses its reader from the AssetManager itself: null means "open this absolute
+     * path on disk", non-null means "look the name up inside the APK". Downloaded packs live in
+     * filesDir, so those loaders must pass null. Handing a non-null AssetManager together with an
+     * absolute path makes native code log "Load ... failed" and kill the process (exit 255, no
+     * Java stack, no tombstone) — the crash that used to hit as soon as CAM++ was installed.
+     */
+    private fun assetsFor(origin: VoiceModelStore.Origin): android.content.res.AssetManager? =
+        if (origin == VoiceModelStore.Origin.FILE) null else assets
+    private val extractor by lazy {
+        SpeakerEmbeddingExtractor(assetsFor(speakerOrigin),
+            SpeakerEmbeddingExtractorConfig(VoiceModelStore.path(app, "campplus-zh-16k.onnx"), numThreads = 1))
+    }
+    private val vad by lazy { Vad(assetsFor(vadOrigin), VadModelConfig(
         sileroVadModelConfig = SileroVadModelConfig(VoiceModelStore.path(app, "silero-vad.onnx"), minSilenceDuration = 0.4f, maxSpeechDuration = 8f),
         sampleRate = 16000, numThreads = 1)) }
-    private val diarizer by lazy { OfflineSpeakerDiarization(context.applicationContext.assets, OfflineSpeakerDiarizationConfig(
+    private val diarizer by lazy { OfflineSpeakerDiarization(assetsFor(speakerOrigin), OfflineSpeakerDiarizationConfig(
         segmentation = OfflineSpeakerSegmentationModelConfig(
             pyannote = OfflineSpeakerSegmentationPyannoteModelConfig(VoiceModelStore.path(app, "segmentation.onnx")), numThreads = 1),
         embedding = SpeakerEmbeddingExtractorConfig(VoiceModelStore.path(app, "campplus-zh-16k.onnx"), numThreads = 1),

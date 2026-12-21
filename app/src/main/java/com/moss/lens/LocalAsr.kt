@@ -39,10 +39,11 @@ internal class LocalAsr(
     private val model = File(dir, "model.int8.onnx")
     private val tokens = File(dir, "tokens.txt")
     private val nativeOff = EmulatorDetect.isEmulator
-    private val vad by lazy { Vad(context.assets, VadModelConfig(
+    private val vadModelPath = VoiceModelStore.path(context.applicationContext, "silero-vad.onnx")
+    private val vad by lazy { Vad(if (vadModelPath.startsWith("/")) null else context.assets, VadModelConfig(
         // 0.35/0.2 会把 0.2 秒的气口、咳嗽切成一段独立语音，出来就是"嗯""The."这类幻觉片段。
         // 抬到 0.5/0.3：短于 0.3 秒的 burst 不算语音，静音 0.5 秒才断句。
-        sileroVadModelConfig = SileroVadModelConfig(VoiceModelStore.path(context.applicationContext, "silero-vad.onnx"),
+        sileroVadModelConfig = SileroVadModelConfig(vadModelPath,
             minSilenceDuration = 0.5f, minSpeechDuration = 0.3f, maxSpeechDuration = 10f),
         sampleRate = 16000, numThreads = 1)) }
     private val worker = Executors.newSingleThreadExecutor()

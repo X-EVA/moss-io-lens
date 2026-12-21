@@ -26,7 +26,9 @@ internal class SpeechDenoiser(context: Context, private val model: String = MODE
                     model.startsWith("/") -> model
                     else -> VoiceModelStore.path(context.applicationContext, model)
                 }
-                engine = OnlineSpeechDenoiser(context.applicationContext.assets,
+                // Absolute paths need a null asset manager; see SpeakerEngine.assetsFor.
+                val assets = if (resolved.startsWith("/")) null else context.applicationContext.assets
+                engine = OnlineSpeechDenoiser(assets,
                     OnlineSpeechDenoiserConfig(model = OfflineSpeechDenoiserModelConfig(
                         gtcrn = OfflineSpeechDenoiserGtcrnModelConfig(model = resolved),
                         numThreads = 1, provider = "cpu")))
