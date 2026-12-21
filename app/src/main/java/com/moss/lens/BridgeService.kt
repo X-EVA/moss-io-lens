@@ -1010,7 +1010,7 @@ internal class BridgeService : Service() {
             org.json.JSONArray().put("city"))
         tool("weather_push", "把已缓存的天气卡重推到眼镜首页（需要眼镜完整连接）")
         // ---- 固件升级（0x09）----
-        tool("firmware_push", "把指定 zip 固件包推到眼镜升级。path 省略时用应用外部目录下的 firmware.zip。会传十几分钟且不可中断，需眼镜完整连接",
+        tool("firmware_push", "把指定 zip 固件包推到眼镜升级。path 省略时用应用外部目录下的 firmware.zip。会传十几分钟且不可中断，需眼镜完整连接。必须先由用户在手机「固件升级」页对同一个包点「允许外部推送一次」（10 分钟内有效，用一次即失效），否则返回 FIRMWARE_CONFIRM_REQUIRED",
             JSONObject().put("path", JSONObject().put("type", "string").put("description", "固件 zip 的绝对路径，可省略"))
                 .put("version", JSONObject().put("type", "string").put("description", "内置包自动识别版本，其他包需指定版本号"))
                 .put("sha256", JSONObject().put("type", "string").put("description", "可选，预检返回的整包 SHA-256"))
@@ -1081,10 +1081,21 @@ internal class BridgeService : Service() {
         return arr
     }
 
-    /** 固件页专用入口。通用 executeTool 仍不提供固件操作。 */
-    fun runFirmwareTool(name: String, args: JSONObject, completion: (Result<JSONObject>) -> Unit) {
+    private val firmwareConsent = FirmwareConsent { android.os.SystemClock.elapsedRealtime() }
+
+    /** 固件页：用户读完风险声明后，允许外部（MCP）把这一个包推一次，10 分钟内有效。 */
+    fun allowExternalFirmwarePush(sha256: String) = firmwareConsent.allow(sha256)
+    fun revokeExternalFirmwarePush() = firmwareConsent.revoke()
+
+    /**
+     * 固件页专用入口。通用 executeTool 仍不提供固件操作。
+     *
+     * [external] 为真表示调用来自 MCP：真正写眼镜的 firmware_push 必须先有用户在手机上给的
+     * 许可（[FirmwareConsent]），并且只能推用户批准的那个包。
+     */
+    fun runFirmwareTool(name: String, args: JSONObject, external: Boolean = false, completion: (Result<JSONObject>) -> Unit) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { runFirmwareTool(name, args, completion) }
+            main.post { runFirmwareTool(name, args, external, completion) }
             return
         }
         if (destroyed) {
@@ -1112,14 +1123,24 @@ internal class BridgeService : Service() {
                     completion(Result.failure(IllegalArgumentException("不支持的分片模式或固件包类型")))
                     return
                 }
+                // 外部推送：绑定到用户在手机上批准的那个包。OtaPackage 会拿这个哈希核对它实际
+                // 复制出来的那份文件，对不上就在发任何帧之前失败。
+                val sha256 = if (external && !probe) {
+                    runCatching { firmwareConsent.bind(args.optString("sha256").trim()) }.getOrElse {
+                        completion(Result.failure(it))
+                        return
+                    }
+                } else args.optString("sha256").takeIf { it.isNotBlank() }
                 val started = ota.start(
                     archive, args.optString("version"), dryRun = probe,
                     manifestAsData = args.optString("manifest_field").trim() == "data",
                     sliceMode = slice, packageType = format,
-                    expectedSha256 = args.optString("sha256").takeIf { it.isNotBlank() },
+                    expectedSha256 = sha256,
                     deviceAddress = connection.resolvedClassicAddress,
                     onProbe = if (probe) { out -> completion(Result.success(out)) } else null,
                 )
+                // 许可只管一次：推送一旦开始就用掉。
+                if (started && external && !probe) firmwareConsent.revoke()
                 if (!started) completion(Result.failure(IllegalStateException("已有固件操作进行中")))
                 else if (!probe) completion(Result.success(ota.status().put("started", true)
                     .put("note", "已开始准备固件包，安装结果请查 firmware_status")))
@@ -1162,15 +1183,18 @@ internal class BridgeService : Service() {
         OtaOutcome.of(status.optString("stage"), status.optBoolean("sameVersion"), status.optString("sha256"), moss)?.let {
             status.put("proof", it.proof.name.lowercase()).put("outcome", it.text)
         }
+        firmwareConsent.approved()?.let {
+            status.put("externalPushSha", it).put("externalPushMs", firmwareConsent.remainingMs())
+        }
         return status
     }
 
     private fun mcpCall(name: String, args: JSONObject, completion: (Result<JSONObject>) -> Unit) {
         VoiceDiag.log("MCP call=$name")
-        // 裁决 D11：外部 Agent 的计时工具一期不开放。LocalHub 已认领 timer_*，
-        // 这里在 mcpCall 入口显式拒绝，避免外部 Agent 经 MCP 绕过手机 Agent 的授权边界。
-        if (name.startsWith("timer_")) {
-            completion(Result.failure(IllegalArgumentException("TIMER_EXTERNAL_DISABLED: 外部 Agent 计时工具一期不开放，二期随工具化统一评审")))
+        // LocalHub 认领它认识的所有名字（含 timer_*、toolbox_*），而且排在 MCP 自己的分派之前。
+        // 只属于手机 Agent 的工具在入口按名字拒绝，避免外部 Agent 经 MCP 绕过手机上的确认。
+        McpAccess.refusal(name)?.let {
+            completion(Result.failure(IllegalArgumentException(it)))
             return
         }
         com.moss.lens.local.LocalHub.dispatch(name, args, applicationContext)?.let {
@@ -1227,7 +1251,7 @@ internal class BridgeService : Service() {
                 }, "music-control").start()
             }
             "firmware_push", "firmware_status", "firmware_version", "firmware_cancel", "firmware_probe" ->
-                runFirmwareTool(name, args, completion)
+                runFirmwareTool(name, args, external = true, completion = completion)
             "moss_firmware" -> {
                 if (state.link.phase != LinkPhase.FULL) completion(Result.failure(IllegalStateException("眼镜未完整连接")))
                 else Thread({

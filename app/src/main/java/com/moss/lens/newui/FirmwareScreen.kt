@@ -43,6 +43,8 @@ import java.io.File
  * The actual transfer is [com.moss.lens.OtaController] over the 0x09 channel, reached
  * through the same tools MCP exposes (`firmware_version` / `firmware_probe` / `firmware_push` /
  * `firmware_status` / `firmware_cancel`), so the UI and an external agent drive identical code.
+ * The acknowledgement cannot be skipped from outside: an MCP `firmware_push` needs a one-shot
+ * go-ahead for exactly this package, given here ([com.moss.lens.FirmwareConsent]).
  */
 @Composable
 internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
@@ -63,6 +65,8 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
     var note by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf("检查上次选包") }
     var askConfirm by remember { mutableStateOf(false) }
+    // 同一个确认框两用：自己推，或只批准外部（MCP）把这个包推一次。
+    var forExternal by remember { mutableStateOf(false) }
     var acked by remember { mutableStateOf(false) }
     val running = status.optBoolean("running")
     // 换包后不沿用上一次本地预检的成功提示。
@@ -370,11 +374,31 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                     enabled = hash != null && canSelect,
                 ) { Text("本地预检", color = if (hash != null) LensColors.Accent else LensColors.TextFaint) }
                 TextButton(
-                    onClick = { acked = false; askConfirm = true },
+                    onClick = { acked = false; forExternal = false; askConfirm = true },
                     enabled = hash != null && version.isNotBlank() && canSelect,
                 ) { Text("开始推送", color = if (hash != null && version.isNotBlank()) LensColors.Danger else LensColors.TextFaint) }
                 if (running && stage !in setOf("installing", "verifying")) {
                     TextButton(enabled = busy.isBlank(), onClick = { tool("firmware_cancel", "取消升级") }) { Text("中止", color = LensColors.Warning) }
+                }
+            }
+            // 外部（MCP）推固件前，必须先在这里拿到许可；许可绑定到上面选中的这个包。
+            val externalMs = status.optLong("externalPushMs")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (externalMs > 0) {
+                    Text(
+                        "已允许外部 Agent（MCP）把 SHA-256 ${status.optString("externalPushSha").take(12)}… 推送一次，剩 ${(externalMs + 59_999) / 60_000} 分钟",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LensColors.Warning,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { runCatching { model.service().revokeExternalFirmwarePush() } }) {
+                        Text("撤销", color = LensColors.Warning)
+                    }
+                } else {
+                    TextButton(
+                        onClick = { acked = false; forExternal = true; askConfirm = true },
+                        enabled = hash != null && canSelect,
+                    ) { Text("允许外部 Agent（MCP）推送一次", color = if (hash != null) LensColors.Warning else LensColors.TextFaint) }
                 }
             }
             Text(
@@ -390,11 +414,12 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
     if (askConfirm) {
         AlertDialog(
             onDismissRequest = { askConfirm = false },
-            title = { Text("确认把固件写进眼镜？", color = LensColors.Danger) },
+            title = { Text(if (forExternal) "允许外部 Agent 把固件写进眼镜？" else "确认把固件写进眼镜？", color = LensColors.Danger) },
             text = {
                 Column {
                     Text(
-                        "你即将把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archiveSize)}）推到眼镜，版本号写 $version。",
+                        if (forExternal) "你即将允许持有 MCP 令牌的外部 Agent 把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archiveSize)}）推到眼镜：只限这一个包、只限一次、10 分钟内有效。它什么时候开始由对方决定。"
+                        else "你即将把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archiveSize)}）推到眼镜，版本号写 $version。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (!builtin) {
@@ -441,16 +466,28 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        askConfirm = false
-                        tool(
-                            "firmware_push", "开始推送",
-                            packageArgs(),
-                        )
-                    },
-                    enabled = acked && connected && canSelect && hash != null && version.isNotBlank(),
-                ) { Text("确认推送", color = if (acked && connected) LensColors.Danger else LensColors.TextFaint) }
+                if (forExternal) {
+                    TextButton(
+                        onClick = {
+                            askConfirm = false
+                            runCatching { model.service().allowExternalFirmwarePush(checkNotNull(hash)) }
+                                .onSuccess { note = "已允许外部推送这个包一次，10 分钟内有效" }
+                                .onFailure { note = "没有记下许可：${it.message}" }
+                        },
+                        enabled = acked && canSelect && hash != null,
+                    ) { Text("允许一次", color = if (acked) LensColors.Danger else LensColors.TextFaint) }
+                } else {
+                    TextButton(
+                        onClick = {
+                            askConfirm = false
+                            tool(
+                                "firmware_push", "开始推送",
+                                packageArgs(),
+                            )
+                        },
+                        enabled = acked && connected && canSelect && hash != null && version.isNotBlank(),
+                    ) { Text("确认推送", color = if (acked && connected) LensColors.Danger else LensColors.TextFaint) }
+                }
             },
             dismissButton = { TextButton(onClick = { askConfirm = false }) { Text("取消", color = LensColors.TextMuted) } },
         )

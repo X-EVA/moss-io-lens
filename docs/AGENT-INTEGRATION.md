@@ -141,6 +141,8 @@ probe = m.call("firmware_probe", path=path)
 if probe["stage"] != "ready":
     raise RuntimeError(probe.get("error") or "固件包未通过预检")
 # 用户核对包来源和实际版本号并明确同意后，才可执行下面的推送。
+# 同意要落在手机上：用户在「固件升级」页选同一个包，点「允许外部推送一次」（10 分钟内有效、只管一次）。
+# 没有这一步，firmware_push 返回 FIRMWARE_CONFIRM_REQUIRED，不会向眼镜发任何升级帧。
 # m.call("firmware_push", path=path, version=target_version, sha256=probe["sha256"])
 m.call("firmware_status")
 ```
@@ -158,7 +160,7 @@ adb shell am start -a android.intent.action.VIEW -d "moss://tool/agent-demo"
 - **只监听回环**：不经 `adb forward` 或本机进程访问不到；不要尝试改成对外监听。
 - **一次一个显示所有者**：镜屏是单页资源，导航/语音/通知会互相让位。连续 `display_line` 请 ≥1.5 s 间隔，否则会被节流丢弃。
 - **工具会失败，不要盲重试**：`link` 不是 `FULL` 时直接失败是设计行为；连续失败三次就停下问用户。
-- **固件工具不可逆**：`firmware_push` 中途断电可能让眼镜停在传输页，需要重进升级模式恢复。没有用户明确同意不要调用。
+- **固件工具不可逆**：`firmware_push` 中途断电可能让眼镜停在传输页，需要重进升级模式恢复。没有用户明确同意不要调用；App 也会拦：外部调用必须先有用户在手机固件页给的一次性许可。
 - **不要读 Key**：模型 API Key 不通过 MCP 暴露，也没有对应工具。
 - **返回是字符串**：`tools/call` 的 `text` 是 JSON 字符串，直接当对象用会报错。
 - **自制工具不在 MCP 里**：`toolbox_*` 是本机 App 内 Agent 的私有工具，`tools/list` 不会出现。别去猜参数，也别试图通过 MCP 建工具——只发 `moss://tool/<id>` 深链。
