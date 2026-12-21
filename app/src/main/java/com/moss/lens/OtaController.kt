@@ -59,6 +59,8 @@ internal class OtaController(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** 会话以 completed 结束时调用一次：让外面趁眼镜刚回来，重新问它现在跑的是什么。 */
     private val onCompleted: () -> Unit = {},
+    /** 单调时钟（毫秒），只用来算「等重启」还剩多久。 */
+    private val now: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     // 会话状态只在主线程修改。取消不能立即打断文件 IO，串行使用同一缓存目录。
     private val preparationLock = Mutex()
@@ -105,6 +107,13 @@ internal class OtaController(
     /** 刷之前眼镜回报的版本（原样字符串）。安装后 [currentVersion] 会被新的回报覆盖，这个不会。 */
     @Volatile var previousVersion = ""
         private set
+    /** 第几次升级会话。外面用它区分「这个结论是哪一次刷机的」。 */
+    @Volatile var run = 0
+        private set
+    /** 已经成功写出到链路的分片字节数。[sentBytes] 是交给链路的，写出失败的也算在里面。 */
+    @Volatile private var servedBytes = 0L
+    /** 收到 type9 时定下的「等重启」截止时刻（[now] 的刻度）。之后每次断线都按它算剩余时间，不重新起算。 */
+    private var installDeadline = 0L
     @Volatile var detail = ""
         private set
     /** 眼镜最近一次 type1 回报。 */
@@ -157,6 +166,9 @@ internal class OtaController(
         detail = ""
         currentVersion = ""
         previousVersion = ""
+        run++
+        servedBytes = 0
+        installDeadline = 0
         stage = "preparing"
         running = true
         awaitType = 0
@@ -172,8 +184,12 @@ internal class OtaController(
             try {
                 val pkg = withContext(io) {
                     preparationLock.withLock {
-                        val root = File(cacheDir, "ota")
-                        check(root.deleteRecursively() && root.mkdirs()) { "无法创建固件缓存" }
+                        // 每次准备用自己的目录：上一个服务实例里还没停下来的解压（取消打断不了文件 IO）
+                        // 不会写进这一次已经校验过的文件。
+                        val base = File(cacheDir, "ota")
+                        base.deleteRecursively()
+                        val root = File(base, "run-${System.nanoTime()}")
+                        check(root.mkdirs()) { "无法创建固件缓存" }
                         OtaPackage.prepare(archive, root, requestedVersion, packageType == "zip", expectedSha256, dryRun)
                     }
                 }
@@ -235,8 +251,14 @@ internal class OtaController(
         }
     }
 
-    /** 已收到 type9，正在等眼镜装完重启后连回来。连接层据此决定要不要一直找它。 */
+    /** 这次（或最近一次）升级会话针对的那副眼镜的蓝牙地址。 */
+    val sessionDevice: String? get() = device
+
+    /** 已收到 type9，正在等眼镜装完重启后连回来。 */
     val awaitingReboot: Boolean get() = running && installSeen && stage == "installing"
+
+    /** 还要等眼镜多久（毫秒）；不在等重启时为 0。连接层的自动重连用同一个数，两边一起到期。 */
+    val rebootWaitLeftMs: Long get() = if (awaitingReboot) (installDeadline - now()).coerceAtLeast(0L) else 0L
 
     fun disconnected() {
         if (!running || dryRun) return
@@ -249,7 +271,8 @@ internal class OtaController(
         verify?.cancel()
         awaitType = 0
         stage = "installing"
-        armWatchdogMs(0, OTA_REBOOT_WAIT_MS)
+        // 截止时刻在 type9 时就定了：链路反复抖动不会把等待一次次续满。
+        armWatchdogMs(0, (installDeadline - now()).coerceAtLeast(0L))
     }
 
     fun connected(address: String?) {
@@ -260,7 +283,8 @@ internal class OtaController(
         }
         stage = "verifying"
         awaitType = 1
-        armWatchdog(1, 240)
+        // 至少等 240 秒；离 type9 定下的截止时刻更远时，等到那个时刻。
+        armWatchdogMs(1, maxOf(240_000L, installDeadline - now()))
         verify = scope.launch {
             while (running && stage == "verifying") {
                 send(1, null)
@@ -277,9 +301,10 @@ internal class OtaController(
             fail("重启后版本不符：眼镜为 $currentVersion，目标为 $version")
             return
         }
-        if (sameVersion && sentBytes == 0L) {
-            // 版本号和刷前一样，这次会话又没有任何数据被索取：手机手里没有一条能说明写入发生过的证据。
-            fail("眼镜没有索取任何数据就报告开始安装，重启后版本号也与刷前相同（$currentVersion）：没有证据表明固件被写入。" +
+        if (sameVersion && servedBytes == 0L) {
+            // 版本号和刷前一样，这次会话又没有一段数据成功写出给眼镜：手机手里没有一条能说明写入发生过的证据。
+            fail((if (sentBytes == 0L) "眼镜没有索取任何数据就报告开始安装" else "眼镜索取的数据没有一段成功写出") +
+                "，重启后版本号也与刷前相同（$currentVersion）：没有证据表明固件被写入。" +
                 "如果眼镜里本来就是同一份固件，这是正常的（没有需要写的内容）")
             return
         }
@@ -320,6 +345,7 @@ internal class OtaController(
                 log("眼镜已开始安装，等它重启后回报版本")
                 // 同版本重刷时，旧系统也会回报相同版本。必须等断线重连。
                 awaitType = 0
+                installDeadline = now() + OTA_REBOOT_WAIT_MS
                 armWatchdogMs(0, OTA_REBOOT_WAIT_MS)
             }
             10 -> fail("固件侧报错 errcode=${json?.optString("errcode")}", notifyDevice = false)
@@ -443,6 +469,7 @@ internal class OtaController(
         .put("running", running).put("stage", stage).put("progress", progress)
         .put("version", version).put("currentVersion", currentVersion)
         .put("previousVersion", previousVersion).put("sameVersion", sameVersion)
+        .put("run", run).put("served", servedBytes)
         .put("detail", detail).put("error", error ?: "")
         .put("sent", sentBytes).put("total", totalBytes).put("zip", archiveBytes)
         .put("awaitType", awaitType).put("archive", archivePath).put("sha256", archiveSha256 ?: "")
@@ -467,11 +494,17 @@ internal class OtaController(
         if (notifyDevice && transferring) runCatching { send(10, JSONObject().put("errcode", message)) }
     }
 
-    private fun write(type: Int, payload: ByteArray) {
+    /** [served]：这一帧带的分片字节数；写出成功后才计入 [servedBytes]。 */
+    private fun write(type: Int, payload: ByteArray, served: Int = 0) {
         val session = generation
+        val flash = run
         val result: (Result<Unit>) -> Unit = { r ->
+            // 写出成功才算眼镜拿得到这段数据。不看会话代次：type9 之后才回来的成功回调，数据同样已经写出去了。
+            if (served > 0 && r.isSuccess && flash == run) servedBytes += served
             if (session == generation && type != 10) r.onFailure {
-                if (running) fail("发送 type=$type 失败：${it.message}", notifyDevice = false)
+                // 收到 type9 之后只剩版本查询在发。眼镜重启期间查询写不出去是正常的：
+                // 这时结束会话，后面真正的断线和重连就没人等了。交给断线处理和等待期限。
+                if (running && !installSeen) fail("发送 type=$type 失败：${it.message}", notifyDevice = false)
             }
         }
         try {
@@ -485,7 +518,8 @@ internal class OtaController(
     private fun send(type: Int, json: JSONObject?, data: ByteArray? = null) {
         sequence = (sequence + 1) and 0xFFFF
         if (type != 7) log("OTA → type=$type ${json?.toString()?.take(140).orEmpty()}${if (data != null) " +${data.size}B" else ""}")
-        write(type, otaFrame(type, json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0), data))
+        write(type, otaFrame(type, json?.toString()?.toByteArray(Charsets.UTF_8) ?: ByteArray(0), data),
+            served = if (type == 7) data?.size ?: 0 else 0)
     }
 
     /** 清单是 `OtaFileInfo.json` 的原始字节，固件按 field 3 的 JSON 文本解析。 */

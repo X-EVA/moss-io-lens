@@ -113,5 +113,50 @@ class OtaEvidenceTest {
         // No verdict about an install that did not finish.
         assertNull(OtaOutcome.of("installing", true, BuiltinFirmware.SHA256, glassly))
         assertNull(OtaOutcome.of("failed", true, BuiltinFirmware.SHA256, glassly))
+
+        // The glasses of the session were not asked since: no verdict, whether they are here or not.
+        for (present in listOf(true, false)) {
+            assertEquals(OtaOutcome.Proof.PENDING, checkNotNull(OtaOutcome.of("completed", true, BuiltinFirmware.SHA256, null, present)).proof)
+        }
+    }
+
+    @Test fun theVerdictOfASessionDoesNotFollowWhicheverGlassesAreConnected() {
+        val r111 = MossFirmwareState(checked = true, found = true, kind = "glassly", firmwareVersion = BuiltinFirmware.IDENT)
+        val stock = MossFirmwareState(checked = true, found = false, kind = "stock")
+        val evidence = OtaEvidence()
+
+        // Glasses A are flashed. What they answered before the session ended does not count.
+        evidence.linkUp("AA:01")
+        evidence.probed(r111)
+        evidence.completed(1, "AA:01")
+        assertNull(evidence.answerFor(1))
+        assertTrue(evidence.present(1))
+        // A probe that is still running is no answer.
+        evidence.probed(MossFirmwareState(busy = true))
+        evidence.probed(MossFirmwareState())
+        assertNull(evidence.answerFor(1))
+        // A answers as a stock system: that is the evidence for session 1.
+        evidence.probed(stock)
+        assertEquals(stock, evidence.answerFor(1))
+
+        // A leaves; glasses B, which do run the package, connect. Session 1 was not about B.
+        evidence.linkDown()
+        evidence.linkUp("BB:02")
+        assertFalse(evidence.present(1))
+        evidence.probed(r111)
+        assertEquals(stock, evidence.answerFor(1))
+
+        // A comes back and now answers with the identity (the real reboot came later): updated.
+        evidence.linkDown()
+        evidence.probed(r111)
+        assertEquals(stock, evidence.answerFor(1))
+        evidence.linkUp("aa:01")
+        evidence.probed(r111)
+        assertEquals(r111, evidence.answerFor(1))
+
+        // The next session starts without evidence, and the old one is not reported under its number.
+        evidence.completed(2, "AA:01")
+        assertNull(evidence.answerFor(2))
+        assertNull(evidence.answerFor(1))
     }
 }

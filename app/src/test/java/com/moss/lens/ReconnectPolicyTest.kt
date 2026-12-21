@@ -59,4 +59,13 @@ class ReconnectPolicyTest {
         repeat(3) { round() }
         assertTrue(policy.exhausted)
     }
+
+    @Test fun aCancelledUpdateEndsTheLongWaitAtOnce() {
+        policy.expectAbsence(OTA_REBOOT_WAIT_MS)
+        repeat(5) { round() }
+        assertFalse(policy.exhausted)
+        // Nobody waits for the glasses any more: the scans already made are over the normal limit.
+        policy.absenceOver()
+        assertTrue(policy.exhausted)
+    }
 }

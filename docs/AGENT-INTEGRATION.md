@@ -141,7 +141,7 @@ probe = m.call("firmware_probe", path=path)
 if probe["stage"] != "ready":
     raise RuntimeError(probe.get("error") or "固件包未通过预检")
 # 用户核对包来源和实际版本号并明确同意后，才可执行下面的推送。
-# 同意要落在手机上：用户在「固件升级」页选同一个包，点「允许外部推送一次」（10 分钟内有效、只管一次）。
+# 同意要落在手机上：用户在「固件升级」页选同一个包，点「允许外部推送一次」（10 分钟内有效、只管一次，眼镜断开即失效）。
 # 没有这一步，firmware_push 返回 FIRMWARE_CONFIRM_REQUIRED，不会向眼镜发任何升级帧。
 # m.call("firmware_push", path=path, version=target_version, sha256=probe["sha256"])
 m.call("firmware_status")

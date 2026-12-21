@@ -69,8 +69,8 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
     var forExternal by remember { mutableStateOf(false) }
     var acked by remember { mutableStateOf(false) }
     val running = status.optBoolean("running")
-    // 换包后不沿用上一次本地预检的成功提示。
-    val showStatus = status.optString("stage") != "ready" || status.optString("sha256") == hash
+    // 换包后不沿用上一个包的预检提示和安装结论：状态明确属于另一个包时不显示。
+    val showStatus = running || status.optString("sha256").let { it.isBlank() || it == hash }
     val canSelect = busy.isBlank() && !running
 
     fun select(sha256: String, label: String) {
@@ -416,9 +416,10 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             onDismissRequest = { askConfirm = false },
             title = { Text(if (forExternal) "允许外部 Agent 把固件写进眼镜？" else "确认把固件写进眼镜？", color = LensColors.Danger) },
             text = {
-                Column {
+                // 字号调大或屏幕窄时正文会超出对话框：让它能滚动，风险确认的勾选框不会被裁掉。
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
-                        if (forExternal) "你即将允许持有 MCP 令牌的外部 Agent 把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archiveSize)}）推到眼镜：只限这一个包、只限一次、10 分钟内有效。它什么时候开始由对方决定。"
+                        if (forExternal) "你即将允许持有 MCP 令牌的外部 Agent 把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archiveSize)}）推到眼镜：只限这一个包、只限一次、10 分钟内有效，眼镜断开即失效。它什么时候开始由对方决定。"
                         else "你即将把 ${archiveName.ifBlank { "选中的固件包" }}（${sizeText(archiveSize)}）推到眼镜，版本号写 $version。",
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -436,10 +437,13 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                     // 内置包是按 1.0.8.13 的分区布局打的。眼镜不在这个版本上时，安装器还要先做一次
                     // 分区迁移（官方升级也走它），这条路径本项目既没有台架也没有真机证据。
                     val running = snapshot.settings.optString("firmwareVersion")
-                    if (builtin && running.isNotBlank() && !running.contains(BuiltinFirmware.VERSION)) {
+                    // 按完整的版本号比，不按「包含」：1.0.8.130 不是 1.0.8.13。
+                    val runningVersion = Regex("""\d+(\.\d+)+""").find(running)?.value
+                    if (builtin && runningVersion != BuiltinFirmware.VERSION) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "眼镜当前固件是 $running，内置包基于原厂 ${BuiltinFirmware.VERSION}：跨版本刷入会连同安装器的分区迁移一起发生，这条路径本项目没有任何台架或真机证据。",
+                            if (runningVersion == null) "还没读到眼镜当前的固件版本，无法判断这是不是跨版本刷入。内置包基于原厂 ${BuiltinFirmware.VERSION}；眼镜不在这个版本上时，安装器还会做分区迁移，这条路径本项目没有任何台架或真机证据。先在上面点「查询版本」。"
+                            else "眼镜当前固件是 $running，内置包基于原厂 ${BuiltinFirmware.VERSION}：跨版本刷入会连同安装器的分区迁移一起发生，这条路径本项目没有任何台架或真机证据。",
                             style = MaterialTheme.typography.bodySmall,
                             color = LensColors.Danger,
                         )
@@ -470,11 +474,12 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                     TextButton(
                         onClick = {
                             askConfirm = false
+                            // 许可在不在，由上面那一行按服务的实时状态显示；这里不另写一条会过期的提示。
                             runCatching { model.service().allowExternalFirmwarePush(checkNotNull(hash)) }
-                                .onSuccess { note = "已允许外部推送这个包一次，10 分钟内有效" }
+                                .onSuccess { note = "" }
                                 .onFailure { note = "没有记下许可：${it.message}" }
                         },
-                        enabled = acked && canSelect && hash != null,
+                        enabled = acked && connected && canSelect && hash != null,
                     ) { Text("允许一次", color = if (acked) LensColors.Danger else LensColors.TextFaint) }
                 } else {
                     TextButton(

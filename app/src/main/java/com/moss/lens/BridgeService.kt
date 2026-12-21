@@ -25,10 +25,13 @@ internal class BridgeService : Service() {
     lateinit var voiceTransport: GlassesVoiceTransport; private set
     lateinit var requests: GlassesRequests; private set
     /** 固件升级（0x09）。懒建，避免在 connection 就绪前引用它。 */
-    private val ota by lazy {
+    private val ota: OtaController by lazy {
         OtaController(cacheDir, getExternalFilesDir(null)?.resolve("ota.log"), connection::sendFrame, ::onLog,
             // 版本确认之后再问一次身份：结论（OtaOutcome）要以这之后的应答为准。
-            onCompleted = { if (::mossFirmware.isInitialized) mossFirmware.refresh() })
+            onCompleted = {
+                otaEvidence.completed(ota.run, ota.sessionDevice)
+                if (::mossFirmware.isInitialized) mossFirmware.refresh()
+            })
     }
     lateinit var deviceSettings: GlassesDeviceSettings; private set
     lateinit var teleprompter: TeleprompterLibrary; private set
@@ -189,7 +192,11 @@ internal class BridgeService : Service() {
                 }
             },
             log = ::onLog,
-            changed = ::notifyUI,
+            changed = {
+                // 探测有了结果：如果连着的正是刚刷完的那副眼镜，这就是那次升级的证据。
+                otaEvidence.probed(mossFirmware.state)
+                notifyUI()
+            },
             glasslyProbe = { glassly.probeIdent() },
         )
         requests = GlassesRequests(main, connection::sendFrame)
@@ -370,17 +377,24 @@ internal class BridgeService : Service() {
                     conversations.stop(); voiceTransport.disconnected(); voiceAudio.stop()
                     requests.disconnected(); deviceSettings.disconnected(); content.disconnected(); teleprompter.disconnected()
                     mossFirmware.disconnected()
+                    otaEvidence.linkDown()
                     glassly.disconnected()
                     ota.disconnected()
+                    // 外部推送的许可是对着当时连着的这副眼镜给的，不带到下一副。
+                    firmwareConsent.revoke()
                     // 眼镜装完固件要重启：升级会话会一直等它连回来，连接层也得一直找，
                     // 否则三次重连（约一分钟）用完后没人再连，结果只能报「安装结果未知」。
-                    if (ota.awaitingReboot) supervisor.expectAbsence(OTA_REBOOT_WAIT_MS)
+                    // 用升级会话剩下的时间，两边同时到期。
+                    ota.rebootWaitLeftMs.takeIf { it > 0 }?.let(supervisor::expectAbsence)
                 }
                 if (previous.link.phase != LinkPhase.FULL && state.link.phase == LinkPhase.FULL) {
                     ota.connected(connection.resolvedClassicAddress)
                     content.connected()
                     deviceSettings.syncVoiceWakeForApp()
-                    mossFirmware.refresh()
+                    // 顺序有讲究：先记下连着的是哪一副，再让镜屏和固件探测都从这条连接重新问起。
+                    otaEvidence.linkUp(connection.resolvedClassicAddress)
+                    glassly.connected()
+                    mossFirmware.connected()
                 }
                 if (previous.session != null && state.session == null && previous.session.mode == PageMode.PROMPT && conversations.state.running && conversations.state.source == ConversationSource.REALTIME && conversationOwnsDisplay &&
                     (state.ownership != DisplayOwnership.APP || state.intent == DisplayIntent.Idle || state.intent == DisplayIntent.Navigation || state.error != null)) {
@@ -1082,6 +1096,8 @@ internal class BridgeService : Service() {
     }
 
     private val firmwareConsent = FirmwareConsent { android.os.SystemClock.elapsedRealtime() }
+    /** 一次升级的结论只认「刷的那副眼镜、在那次升级之后」的回答。 */
+    private val otaEvidence = OtaEvidence()
 
     /** 固件页：用户读完风险声明后，允许外部（MCP）把这一个包推一次，10 分钟内有效。 */
     fun allowExternalFirmwarePush(sha256: String) = firmwareConsent.allow(sha256)
@@ -1125,22 +1141,25 @@ internal class BridgeService : Service() {
                 }
                 // 外部推送：绑定到用户在手机上批准的那个包。OtaPackage 会拿这个哈希核对它实际
                 // 复制出来的那份文件，对不上就在发任何帧之前失败。
-                val sha256 = if (external && !probe) {
-                    runCatching { firmwareConsent.bind(args.optString("sha256").trim()) }.getOrElse {
-                        completion(Result.failure(it))
+                val begin = { sha256: String? ->
+                    ota.start(
+                        archive, args.optString("version"), dryRun = probe,
+                        manifestAsData = args.optString("manifest_field").trim() == "data",
+                        sliceMode = slice, packageType = format,
+                        expectedSha256 = sha256,
+                        deviceAddress = connection.resolvedClassicAddress,
+                        onProbe = if (probe) { out -> completion(Result.success(out)) } else null,
+                    )
+                }
+                // 许可只管一次：推送一旦开始就用掉（FirmwareConsent.spend）。
+                val started = if (external && !probe) {
+                    try {
+                        firmwareConsent.spend(args.optString("sha256").trim(), begin)
+                    } catch (refused: IllegalStateException) {
+                        completion(Result.failure(refused))
                         return
                     }
-                } else args.optString("sha256").takeIf { it.isNotBlank() }
-                val started = ota.start(
-                    archive, args.optString("version"), dryRun = probe,
-                    manifestAsData = args.optString("manifest_field").trim() == "data",
-                    sliceMode = slice, packageType = format,
-                    expectedSha256 = sha256,
-                    deviceAddress = connection.resolvedClassicAddress,
-                    onProbe = if (probe) { out -> completion(Result.success(out)) } else null,
-                )
-                // 许可只管一次：推送一旦开始就用掉。
-                if (started && external && !probe) firmwareConsent.revoke()
+                } else begin(args.optString("sha256").takeIf { it.isNotBlank() })
                 if (!started) completion(Result.failure(IllegalStateException("已有固件操作进行中")))
                 else if (!probe) completion(Result.success(ota.status().put("started", true)
                     .put("note", "已开始准备固件包，安装结果请查 firmware_status")))
@@ -1168,7 +1187,12 @@ internal class BridgeService : Service() {
                     main.post { completion(result) }
                 }, "ota-version").start()
             }
-            "firmware_cancel" -> { ota.cancel(); completion(Result.success(ota.status())) }
+            "firmware_cancel" -> {
+                ota.cancel()
+                // 没有人再等这副眼镜重启了，自动重连回到平常的三次。
+                supervisor.absenceOver()
+                completion(Result.success(ota.status()))
+            }
             else -> completion(Result.failure(IllegalArgumentException("未知固件工具：$name")))
         }
     }
@@ -1179,8 +1203,12 @@ internal class BridgeService : Service() {
      */
     private fun firmwareStatus(): JSONObject {
         val status = ota.status()
-        val moss = if (::mossFirmware.isInitialized) mossFirmware.state else MossFirmwareState()
-        OtaOutcome.of(status.optString("stage"), status.optBoolean("sameVersion"), status.optString("sha256"), moss)?.let {
+        // 结论只认「刷的那副眼镜在那次升级之后」的回答，不跟着当前连着哪副眼镜变。
+        val run = status.optInt("run")
+        OtaOutcome.of(
+            status.optString("stage"), status.optBoolean("sameVersion"), status.optString("sha256"),
+            otaEvidence.answerFor(run), otaEvidence.present(run),
+        )?.let {
             status.put("proof", it.proof.name.lowercase()).put("outcome", it.text)
         }
         firmwareConsent.approved()?.let {

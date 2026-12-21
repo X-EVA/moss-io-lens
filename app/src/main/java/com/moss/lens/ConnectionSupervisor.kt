@@ -26,6 +26,9 @@ internal class ReconnectPolicy(private val now: () -> Long) {
     /** The glasses are expected back within [durationMs]; scans go on until then. */
     fun expectAbsence(durationMs: Long) { absentUntil = now() + durationMs }
 
+    /** The reason for the long wait is gone (the update was cancelled): the normal limit applies again. */
+    fun absenceOver() { absentUntil = 0L }
+
     /** Connected again, or the user took over: back to the normal three attempts. */
     fun reset() { attempts = 0; absentUntil = 0L }
 
@@ -81,6 +84,9 @@ internal class ConnectionSupervisor(
      * or anything the user starts ends it.
      */
     fun expectAbsence(durationMs: Long) = policy.expectAbsence(durationMs)
+
+    /** Nobody waits for these glasses any more; a retry in progress ends with the normal limit. */
+    fun absenceOver() = policy.absenceOver()
     fun disconnect() { cancelRetries(); transport.disconnect() }
     fun close() { cancelRetries(); transport.close() }
 

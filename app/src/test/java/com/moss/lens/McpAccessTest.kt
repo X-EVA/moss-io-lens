@@ -2,6 +2,7 @@
 package com.moss.lens
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -50,14 +51,33 @@ class McpAccessTest {
         assertNull(consent.approved())
         assertThrows(IllegalStateException::class.java) { consent.bind(sha) }
 
-        // One push: the service takes the approval back as soon as the push has started.
+    }
+
+    @Test fun aPushThatStartedUsesTheGoAheadUp() {
+        // Refused: the push is not even attempted.
+        var attempts = 0
+        assertThrows(IllegalStateException::class.java) { consent.spend(sha) { attempts++; true } }
+        assertEquals(0, attempts)
+
         consent.allow(sha)
-        consent.revoke()
-        assertThrows(IllegalStateException::class.java) { consent.bind(sha) }
+        assertThrows(IllegalStateException::class.java) { consent.spend(other) { attempts++; true } }
+        assertEquals(0, attempts)
+        // Another firmware operation is running, so the push does not start: the approval stays.
+        assertFalse(consent.spend(sha) { attempts++; false })
+        assertEquals(sha, consent.approved())
+        // The push starts, bound to the approved package even when the caller named none.
+        var pushed = ""
+        assertTrue(consent.spend("") { attempts++; pushed = it; true })
+        assertEquals(sha, pushed)
+        assertNull(consent.approved())
+        // One push only.
+        assertThrows(IllegalStateException::class.java) { consent.spend(sha) { attempts++; true } }
+        assertEquals(2, attempts)
     }
 
     @Test fun onlyAWholeHashCanBeApproved() {
         assertThrows(IllegalArgumentException::class.java) { consent.allow("24e898f0") }
+        assertThrows(IllegalArgumentException::class.java) { consent.allow("z".repeat(64)) }
         assertNull(consent.approved())
     }
 }

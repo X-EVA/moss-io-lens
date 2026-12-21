@@ -13,8 +13,8 @@
 | `weather_now` | 按手机当前定位读实时天气：温度、天气描述、位置（Open-Meteo，不需要选城市也不需要连眼镜） | `` | — |
 | `weather_pin` | 把某个城市设为天气城市并推到眼镜首页：取数、缓存、开启自动刷新（需要眼镜完整连接） | `city`* | FULL |
 | `weather_push` | 把已缓存的天气卡重推到眼镜首页（需要眼镜完整连接） | `` | FULL |
-| `firmware_push` | 推送固件。默认读取应用外部目录下的 firmware.zip。内置包自动识别版本，其他包需提供 version。可传预检返回的 sha256 锁定包内容。**必须先由用户在手机「固件升级」页对同一个包点「允许外部推送一次」**（10 分钟内有效，用一次即失效），否则返回 `FIRMWARE_CONFIRM_REQUIRED`；批准的包与 sha256 不一致返回 `FIRMWARE_CONFIRM_MISMATCH` | `path` `version` `sha256` `manifest_field` `slice_mode` `package_type` | FULL |
-| `firmware_status` | 查询进度。installing 表示等待重启（最长 15 分钟），verifying 表示重连后核对版本，completed 表示系统版本和校验状态已确认。completed 不等于新固件已生效：`sameVersion=true` 时版本号证明不了什么，以 `proof`（confirmed / contradicted / pending / version_only / unproven）和 `outcome` 为准 | `` | — |
+| `firmware_push` | 推送固件。默认读取应用外部目录下的 firmware.zip。内置包自动识别版本，其他包需提供 version。可传预检返回的 sha256 锁定包内容。**必须先由用户在手机「固件升级」页对同一个包点「允许外部推送一次」**（10 分钟内有效，用一次即失效，眼镜断开也失效），否则返回 `FIRMWARE_CONFIRM_REQUIRED`；批准的包与 sha256 不一致返回 `FIRMWARE_CONFIRM_MISMATCH` | `path` `version` `sha256` `manifest_field` `slice_mode` `package_type` | FULL |
+| `firmware_status` | 查询进度。installing 表示等待重启（最长 15 分钟），verifying 表示重连后核对版本，completed 表示系统版本和校验状态已确认。completed 不等于新固件已生效：`sameVersion=true` 时版本号证明不了什么，以 `proof`（confirmed / contradicted / pending / version_only / unproven）和 `outcome` 为准。`proof` 只认刷的那副眼镜在这次升级之后的应答，换一副眼镜连上不会改它；`served` 是成功写出给眼镜的分片字节数（`sent` 是交给链路的） | `` | — |
 | `firmware_version` | 向眼镜查当前固件版本（0x09 type1），返回 OsVersion、应用版本与 Moss 扩展状态 | `` | FULL |
 | `moss_firmware` | 检测 Moss 固件扩展（0xF0 0x7E）：返回自定义版本、协议版本与能力位；需眼镜完整连接 | `` | FULL |
 | `firmware_cancel` | 停止本地会话。进入安装后仅停止等待确认，无法取消眼镜上的安装 | `` | — |

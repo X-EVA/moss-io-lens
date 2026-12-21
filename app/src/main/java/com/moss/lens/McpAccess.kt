@@ -43,7 +43,7 @@ internal class FirmwareConsent(private val now: () -> Long) {
 
     /** The user allowed one outside push of the package with this SHA-256. */
     @Synchronized fun allow(sha256: String) {
-        require(sha256.length == 64) { "需要完整的 SHA-256" }
+        require(sha256.length == 64 && sha256.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' }) { "需要完整的 SHA-256" }
         sha = sha256.lowercase(); until = now() + VALID_MS
     }
 
@@ -68,5 +68,20 @@ internal class FirmwareConsent(private val now: () -> Long) {
             "FIRMWARE_CONFIRM_MISMATCH: 手机上批准的是另一个包（SHA-256 ${approved.take(12)}…），与本次调用给的 sha256 不一致"
         }
         return approved
+    }
+
+    /**
+     * Runs one outside push under the approval.
+     *
+     * @param requested the `sha256` argument of the call; blank when the caller gave none
+     * @param start begins the push of the package with the approved SHA-256; true when it began
+     * @return what [start] returned. A push that began uses the approval up; one that did not
+     *   begin (another firmware operation is running) leaves it for the next call.
+     * @throws IllegalStateException as [bind]; [start] is not called then
+     */
+    @Synchronized fun spend(requested: String, start: (sha256: String) -> Boolean): Boolean {
+        val started = start(bind(requested))
+        if (started) revoke()
+        return started
     }
 }

@@ -23,6 +23,7 @@ class OtaControllerTest {
     private val target = "1.0.8.13"
     private val info = """{"OsVersion":"Strix OS $target","PackageTypes":["files","zip"],"OtaValidationConfirmed":true}"""
     private val item = """{"Name":"ap.bin","Size":3,"Md5":"900150983cd24fb0d6963f7d28e17f72","BurnMode":1,"BurnAddr":"0","BurnPath":""}"""
+    private var clock = 0L
     private val ota by lazy { controller() }
 
     private fun controller(io: CoroutineDispatcher = Dispatchers.Unconfined) = OtaController(
@@ -31,7 +32,7 @@ class OtaControllerTest {
             assertEquals(9, decoded.protocol)
             sent += ProtocolCodec.message(decoded.payload)
             callbacks += done
-        }, {}, CoroutineScope(Dispatchers.Unconfined), io,
+        }, {}, CoroutineScope(Dispatchers.Unconfined), io, now = { clock },
     )
 
     @After fun close() = ota.close()
@@ -172,10 +173,12 @@ class OtaControllerTest {
 
     @Test fun onlyConfirmedVersionAfterReconnectCompletesSameVersionFlash() {
         transfer(archive())
-        // The glasses pull the image before they install it. A same-version flash that moved
-        // nothing has no evidence at all and is covered in OtaEvidenceTest.
-        receive(7, """{"Name":"ap.bin","Start":"0","Size":"3"}""")
+        // The glasses pull the image before they install it, and the first slice is written out.
+        receive(7, """{"Name":"ap.bin","Start":"0","Size":"2"}""")
+        callbacks.last()(Result.success(Unit))
+        receive(7, """{"Name":"ap.bin","Start":"2","Size":"1"}""")
         receive(9)
+        // The write of the last slice fails because the glasses reboot: that must not end the wait.
         callbacks.last()(Result.failure(IllegalStateException("reboot")))
         receive(1, info)
         assertEquals("installing", ota.stage)
@@ -196,14 +199,75 @@ class OtaControllerTest {
         for (address in listOf("A", "B")) {
             sent.clear()
             transfer(archive())
+            // A slice was written out: the cases below must fail for their own reason, not
+            // because nothing was transferred.
+            receive(7, """{"Name":"ap.bin","Start":"0","Size":"3"}""")
+            callbacks.last()(Result.success(Unit))
             receive(9)
             ota.disconnected()
             ota.connected(address)
             receive(1, if (address == "A") info.replace(target, "1.0.7.22") else info)
             assertEquals("failed", ota.stage)
+            val reason = ota.status().getString("error")
+            assertTrue(reason, reason.contains(if (address == "A") "重启后版本不符" else "重连设备与升级前不一致"))
             assertFalse(ota.running)
             assertFalse(sent.any { it.type == 10 })
         }
+    }
+
+    @Test fun onlySlicesThatWereWrittenOutCountAsTransferred() {
+        // The only slice is handed to the link, type 9 arrives, then the write fails: the phone
+        // has no record that the glasses got a single byte.
+        transfer(archive())
+        receive(7, """{"Name":"ap.bin","Start":"0","Size":"3"}""")
+        receive(9)
+        callbacks.last()(Result.failure(IllegalStateException("reboot")))
+        ota.disconnected()
+        ota.connected("A")
+        receive(1, info)
+        assertEquals("failed", ota.stage)
+        assertEquals(3L, ota.status().getLong("sent"))
+        assertEquals(0L, ota.status().getLong("served"))
+        assertTrue(ota.status().getString("error").contains("没有一段成功写出"))
+
+        // The same order with a write that did succeed, reported after type 9: it counts.
+        sent.clear()
+        transfer(archive())
+        receive(7, """{"Name":"ap.bin","Start":"0","Size":"3"}""")
+        receive(9)
+        callbacks.last()(Result.success(Unit))
+        ota.disconnected()
+        ota.connected("A")
+        receive(1, info)
+        assertEquals("completed", ota.stage)
+        assertEquals(3L, ota.status().getLong("served"))
+    }
+
+    @Test fun theWaitForTheRebootHasOneDeadlineHoweverOftenTheLinkDrops() {
+        transfer(archive())
+        receive(7, """{"Name":"ap.bin","Start":"0","Size":"3"}""")
+        callbacks.last()(Result.success(Unit))
+        assertEquals(0L, ota.rebootWaitLeftMs)
+        receive(9)
+        assertEquals(OTA_REBOOT_WAIT_MS, ota.rebootWaitLeftMs)
+        clock += 60_000
+        ota.disconnected()
+        assertEquals(OTA_REBOOT_WAIT_MS - 60_000, ota.rebootWaitLeftMs)
+        // Back for a moment, gone again before the glasses confirmed anything.
+        ota.connected("A")
+        assertEquals("verifying", ota.stage)
+        // The version query that cannot be written during the reboot does not end the session.
+        callbacks.last()(Result.failure(IllegalStateException("link lost")))
+        assertEquals("verifying", ota.stage)
+        clock += 60_000
+        ota.disconnected()
+        assertEquals("installing", ota.stage)
+        assertEquals(OTA_REBOOT_WAIT_MS - 120_000, ota.rebootWaitLeftMs)
+        clock += OTA_REBOOT_WAIT_MS
+        assertEquals(0L, ota.rebootWaitLeftMs)
+        // A cancelled session waits for nobody.
+        ota.cancel()
+        assertFalse(ota.awaitingReboot)
     }
 
     @Test fun overlappingStartAndStaleWriteCallbackCannotChangeTheActiveTransfer() {
