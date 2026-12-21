@@ -50,6 +50,15 @@ import java.io.RandomAccessFile
  */
 internal const val OTA_REBOOT_WAIT_MS = 15 * 60_000L
 
+/**
+ * type9 之后，链路至少要离开这么久才算「眼镜真的重启了」。
+ *
+ * 固件侧没有启动计数（F7），手机分不出「一次秒级抖动」和「重启」：抖动之后旧系统还在跑，
+ * 它会回报刷前的版本号，同版本刷入时就等于一次假成功。真重启要关机再开机，断线远长于
+ * 一次抖动。取 20 秒：够短，不会把正常的快重启挡在外面；够长，能滤掉蓝牙抖动。
+ */
+internal const val MIN_REBOOT_AWAY_MS = 20_000L
+
 internal class OtaController(
     private val cacheDir: File,
     private val logFile: File?,
@@ -147,6 +156,8 @@ internal class OtaController(
     private var sentBytes = 0L
     private var installSeen = false
     private var dryRun = false
+    /** type9 之后链路断开的时刻；还没断过为 -1。用来区分「真重启」和「一次抖动」。 */
+    @Volatile private var droppedAt = -1L
     private var manifestAsData = false
     /**
      * "hold" = 收到 type7 只记录不发字节，用来判断固件是否已接受这次会话。
@@ -176,6 +187,7 @@ internal class OtaController(
         error = null
         progress = 0
         installSeen = false
+        droppedAt = -1L
         sentBytes = 0
         archiveBytes = 0
         archiveSha256 = null
@@ -288,6 +300,7 @@ internal class OtaController(
         verify?.cancel()
         awaitType = 0
         stage = "installing"
+        droppedAt = now()
         // 截止时刻在 type9 时就定了：链路反复抖动不会把等待一次次续满。
         armWatchdogMs(0, (installDeadline - now()).coerceAtLeast(0L))
     }
@@ -296,6 +309,14 @@ internal class OtaController(
         if (!running || !installSeen || stage != "installing") return
         if (address.isNullOrBlank() || !address.equals(device, ignoreCase = true)) {
             fail("重连设备与升级前不一致，无法确认安装结果")
+            return
+        }
+        // 一次秒级抖动不是重启：旧系统还在跑，它会回报刷前的版本号。
+        // 版本会变时这不是问题——旧版本号与目标不符，直接判失败。
+        // 只有同版本刷入时，版本号证明不了任何事，才必须靠「离开了多久」来区分。
+        val away = if (droppedAt < 0L) Long.MAX_VALUE else now() - droppedAt
+        if (sameVersion && away < MIN_REBOOT_AWAY_MS) {
+            log("重连只离开了 ${away / 1000}s，不像重启（需 ≥${MIN_REBOOT_AWAY_MS / 1000}s），继续等")
             return
         }
         stage = "verifying"

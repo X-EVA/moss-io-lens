@@ -184,6 +184,7 @@ class OtaControllerTest {
         assertEquals("installing", ota.stage)
         assertEquals(7, sent.last().type)
         ota.disconnected()
+        clock += MIN_REBOOT_AWAY_MS // 离开够久才算重启（F7）
         ota.connected("A")
         assertEquals(1, sent.last().type)
         receive(1, info.replace("true", "false"))
@@ -205,6 +206,7 @@ class OtaControllerTest {
             callbacks.last()(Result.success(Unit))
             receive(9)
             ota.disconnected()
+            clock += MIN_REBOOT_AWAY_MS // 离开够久才算重启（F7）
             ota.connected(address)
             receive(1, if (address == "A") info.replace(target, "1.0.7.22") else info)
             assertEquals("failed", ota.stage)
@@ -223,6 +225,7 @@ class OtaControllerTest {
         receive(9)
         callbacks.last()(Result.failure(IllegalStateException("reboot")))
         ota.disconnected()
+        clock += MIN_REBOOT_AWAY_MS // 离开够久才算重启（F7）
         ota.connected("A")
         receive(1, info)
         assertEquals("failed", ota.stage)
@@ -237,6 +240,7 @@ class OtaControllerTest {
         receive(9)
         callbacks.last()(Result.success(Unit))
         ota.disconnected()
+        clock += MIN_REBOOT_AWAY_MS // 离开够久才算重启（F7）
         ota.connected("A")
         receive(1, info)
         assertEquals("completed", ota.stage)
@@ -253,7 +257,9 @@ class OtaControllerTest {
         clock += 60_000
         ota.disconnected()
         assertEquals(OTA_REBOOT_WAIT_MS - 60_000, ota.rebootWaitLeftMs)
-        // Back for a moment, gone again before the glasses confirmed anything.
+        // Back for a moment, gone again before the glasses confirmed anything. The link has to
+        // be away long enough to look like a reboot (F7) before the version is believed.
+        clock += MIN_REBOOT_AWAY_MS
         ota.connected("A")
         assertEquals("verifying", ota.stage)
         // The version query that cannot be written during the reboot does not end the session.
@@ -262,7 +268,7 @@ class OtaControllerTest {
         clock += 60_000
         ota.disconnected()
         assertEquals("installing", ota.stage)
-        assertEquals(OTA_REBOOT_WAIT_MS - 120_000, ota.rebootWaitLeftMs)
+        assertEquals(OTA_REBOOT_WAIT_MS - 120_000 - MIN_REBOOT_AWAY_MS, ota.rebootWaitLeftMs)
         clock += OTA_REBOOT_WAIT_MS
         assertEquals(0L, ota.rebootWaitLeftMs)
         // A cancelled session waits for nobody.

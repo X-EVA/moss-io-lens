@@ -789,10 +789,22 @@ internal class LocalBrain(
                 VoiceDiag.log("BRAIN tool=${name} threw ${err.javaClass.simpleName}:${err.message?.take(120)}")
                 synchronized(lock) { result = Result.failure(err); lock.notifyAll() }
             }
+        // 分段等待而不是一次 wait(5000)：取消之后这轮立刻放手，不再占着 worker 线程等满 5 秒。
+        // 工具本身（发帧给眼镜、写本地文件）中途断不掉，所以取消只保证「不再等、不再执行下一个」，
+        // 已经发出去的那一次由 mutates() 的 request_id 幂等键防重复。
         synchronized(lock) {
-            if (result == null) lock.wait(5_000)
+            var waited = 0
+            while (result == null && waited < 5_000) {
+                if (session != gen) break
+                lock.wait(200)
+                waited += 200
+            }
         }
-        if (session != gen) return Result.failure(IllegalStateException("CANCELLED"))
+        if (session != gen) {
+            VoiceDiag.log("BRAIN tool=$name 等待期间被取消，底层操作可能仍在执行")
+            return Result.failure(IllegalStateException("CANCELLED"))
+        }
+        if (result == null) VoiceDiag.log("BRAIN tool=$name 等待超时，底层操作可能仍在执行（重试靠 request_id 去重）")
         return result ?: Result.failure(IllegalStateException("TOOL_TIMEOUT"))
     }
 

@@ -27,7 +27,7 @@ class OtaEvidenceTest {
     private val inbox = ArrayDeque<ProtocolCodec.Frame>()
     private lateinit var ota: OtaController
 
-    private fun use(glasses: FakeGlasses): OtaController {
+    private fun use(glasses: FakeGlasses, now: () -> Long = { System.nanoTime() / 1_000_000 }): OtaController {
         ota = OtaController(
             temp.root, null,
             { bytes, done ->
@@ -36,6 +36,8 @@ class OtaEvidenceTest {
             },
             {},
             CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined,
+            {},
+            now,
         )
         return ota
     }
@@ -51,12 +53,15 @@ class OtaEvidenceTest {
     }
 
     private fun flashAndReturn(glasses: FakeGlasses): OtaController {
-        val ota = use(glasses)
+        var clock = 0L
+        val ota = use(glasses) { clock }
         assertTrue(ota.start(bundled, BuiltinFirmware.VERSION, deviceAddress = "A"))
         pump()
         assertEquals("installing", ota.stage)
         ota.disconnected()
         glasses.reboot()
+        // 真重启：链路要离开够久，同版本刷入时才认这个版本号（F7）。
+        clock += MIN_REBOOT_AWAY_MS
         ota.connected("A")
         pump()
         return ota
@@ -138,6 +143,27 @@ class OtaEvidenceTest {
         assertEquals("failed", ota.stage)
         assertTrue(ota.error!!.contains("尚未确认"))
         assertEquals(0L, ota.status().getLong("sent"))
+    }
+
+    @Test fun aLinkBlipAfterInstallIsNotMistakenForAReboot() {
+        // F7：固件侧没有启动计数，手机分不出抖动和重启。抖动之后旧系统还在跑，
+        // 它会回报刷前的版本号，同版本刷入时这就等于一次假成功。
+        var clock = 0L
+        val ota = use(FakeGlasses(osVersion = "Strix OS ${BuiltinFirmware.VERSION}"), now = { clock })
+        assertTrue(ota.start(bundled, BuiltinFirmware.VERSION, deviceAddress = "A"))
+        pump()
+        assertEquals("installing", ota.stage)
+        assertTrue(ota.status().getBoolean("sameVersion"))
+
+        ota.disconnected()
+        clock += 2_000 // 只离开 2 秒
+        ota.connected("A")
+        assertEquals("installing", ota.stage)
+
+        ota.disconnected()
+        clock += MIN_REBOOT_AWAY_MS + 1_000 // 这次是真的重启回来了
+        ota.connected("A")
+        assertEquals("verifying", ota.stage)
     }
 
     @Test fun theVerdictOfASessionDoesNotFollowWhicheverGlassesAreConnected() {
