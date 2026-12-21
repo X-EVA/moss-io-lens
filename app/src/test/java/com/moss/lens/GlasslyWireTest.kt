@@ -377,6 +377,19 @@ class GlasslyWireTest {
     }
 
     /**
+     * 0x03 是双目：低两位都置位，模块逐位遍历时 bit0 先中出 lens=1、翻倍后 bit1 再中出
+     * lens=2，一次推送回两条 ACK。0x01 单独用会在 bit1 闸门(0x8FA554)当场判死，
+     * 所以左眼只能跟着 bit1 一起写 0x03。
+     */
+    @Test
+    fun bothEyesFlagsCoverBothLowBits() {
+        assertEquals(0x03, GlasslyWire.REC_BOTH_EYES)
+        assertEquals(0x03, GlasslyWire.REC_LEFT_EYE)
+        assertEquals(0x01, GlasslyWire.REC_BOTH_EYES and 0x01)
+        assertEquals(0x02, GlasslyWire.REC_BOTH_EYES and 0x02)
+    }
+
+    /**
      * 记录级 CRC 与帧级 CRC 共用多项式 0x1021，但初值不同：记录用 0xFFFF（模块
      * 0x8FA5AC 的 movw r0,#0xffff），帧头用 0x0000。两者混用会让模块一路 NACK。
      */

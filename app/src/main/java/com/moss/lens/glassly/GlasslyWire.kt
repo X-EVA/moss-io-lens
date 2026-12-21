@@ -24,12 +24,20 @@ internal object GlasslyWire {
     const val OPT_RESET = 0x80
 
     // Record flags.
-    // 记录 flags 是位标志，不是"左右眼枚举"。反汇编 r111 的 0x8FA554 与 0x8FA998 两处：
-    //   bit1 == 0  -> 立即走 0x8FA87A 组 9 字节 NACK
-    //   bit0 == 1  -> 逐位循环同样落进 NACK
-    // 故低两位必须为 0b10。旧常量 REC_LEFT(0x01)/REC_RIGHT(0x02)/REC_BOTH(0x03) 的语义是错的，
-    // 0x01 与 0x03 都被当场判死，这正是真机一直 NACK 的原因。
+    // 反汇编 r111 的两处前置闸门：0x8FA554 要求 bit1 == 1，否则直接走 0x8FA87A 组 NACK。
+    // 过了闸门之后 0x8FA5F4 起是一个逐位循环：
+    //   tst r7, flags  (r7 从 1 起)  → 该位为 0 就 beq 回 0x8FA83C 把 r7 翻倍再看下一位
+    //   谁先置位，r7 就是 lens；0x8FA60A 的 mla 用 r0 = r7-1 选第几套 0x9138 字节上下文
+    // 于是：bit0 先中 → lens=1（上下文 0）；只有 bit1 中 → lens=2（上下文 1）。
+    // 结论：0x02 只画右眼；0x03 画双眼（逐位循环对 lens=1、lens=2 各处理一次，各回一条 ACK）；
+    // 0x01 会在 0x8FA554 的 bit1 闸门当场判死，所以左眼不能单独写 0x01。
+    // 真机实测 0x03 一次推送收到 lens=1 与 lens=2 两条正向 ACK，间隔约 120 ms。
     const val REC_VALID = 0x02
+    const val REC_RIGHT_EYE = 0x02
+    /** 双目：bit0 先中出 lens=1，翻倍后 bit1 再中出 lens=2。 */
+    const val REC_BOTH_EYES = 0x03
+    /** 历史别名，语义同上；单独写 0x01 是过不了闸门的。 */
+    const val REC_LEFT_EYE = 0x03
     const val REC_LEFT = 0x01
     const val REC_RIGHT = 0x02
     const val REC_BOTH = 0x03

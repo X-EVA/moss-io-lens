@@ -271,10 +271,10 @@ internal class GlasslyLink(
         val found = ident ?: throw IllegalStateException("未取得 IDENT")
         // 临时诊断：只发一条 CLEANUP，用来判定“消息通道本身通不通”，与像素格式无关。
         val probe = if (DIAG_CLEANUP_ONLY) listOf(byteArrayOf(GlasslyWire.MSG_CLEANUP.toByte())) else messages
-        // 反汇编结论：flags 低两位必须 0b10，与"左右眼"无关；眼由 opt 的 OPT_LENS 决定。
-        val lenses = GlasslyWire.REC_VALID
+        // 0x03 = 双目：模块逐位遍历 flags，对 lens=1 与 lens=2 各处理一次、各回一条 ACK。
+        val lenses = GlasslyWire.REC_BOTH_EYES
         usedLens = lenses
-        val lensIds = listOf(1)
+        val lensIds = listOf(1, 2)
         val chunk = if (DIAG_SPLIT_PACKETS) 1 else maxOf(1, found.maxChunk)
         var stream = 0
         probe.forEachIndexed { index, message ->
