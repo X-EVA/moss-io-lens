@@ -75,7 +75,7 @@ class OtaControllerTest {
         assertEquals("ready", result!!.getString("stage"))
         assertEquals(target, ota.version)
         assertEquals(BuiltinFirmware.SHA256, result!!.getString("sha256"))
-        assertEquals(19_965_046L, result!!.getLong("total"))
+        assertEquals(20_084_272L, result!!.getLong("total"))
         assertTrue(sent.isEmpty())
     }
 

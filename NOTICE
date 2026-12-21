@@ -34,5 +34,10 @@ Licensed under the Apache License, Version 2.0 (see LICENSE)
   firmware/ 与应用 assets 中的自建 OTA 包包含厂商固件二进制。
   相关权利归原权利人，项目的 Apache-2.0 许可不适用于这些镜像。详见 firmware/README.md。
 
+  自建包的 nuttx_ap.bin 内含 Glassly CFW 模块（身份串 GLASSLYCFW-IO/111，119,960 字节），
+  代码血缘为 tetramo-labs/glassly-cfw 的 projects/rayneo-io/（MIT License，
+  Copyright (c) 2026 Tetramo, Inc.）。MIT 要求保留的版权声明与许可全文见
+  firmware/THIRD-PARTY-NOTICES.md。本项目不是上游 Glassly Flash Tool 的分支。
+
 不在本仓库内的内容
   官方 APK、用户录音与转写、任何 API Key 或签名材料。

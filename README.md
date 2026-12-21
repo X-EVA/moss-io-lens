@@ -133,16 +133,19 @@ APK 里不带大模型，也故意不做首次启动的弹窗引导——说明�
 
 ## 自建固件包（firmware/）
 
-仓库里和 APK 里各带一份同一份包：**Moss 自建固件 1.0.8.13**（原厂 1.0.8.13 镜像 + Moss 的 0xF0 扩展补丁）。
+仓库里和 APK 里各带一份同一份包：**Moss 自建固件 1.0.8.13-r111**（原厂 1.0.8.13 整包，`nuttx_ap.bin` 换成含 Glassly r111 完整 CFW 模块的版本）。
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | [`firmware/moss-firmware-1.0.8.13-moss.zip`](firmware/moss-firmware-1.0.8.13-moss.zip) |
-| 体积 | 11,329,416 B（约 10.8 MiB） |
-| SHA-256 | `e4e3c25e15676e5048da9b5580acc692e2ed2da1d47d60ca00777a5ad0fadf2f` |
+| 文件 | [`firmware/moss-firmware-1.0.8.13-r111.zip`](firmware/moss-firmware-1.0.8.13-r111.zip) |
+| 体积 | 11,400,541 B（约 10.9 MiB） |
+| SHA-256 | `24e898f0888e6a15e671e5ae433b93de18e8b6026d05987a320fe4a251492617` |
 | 结构 | Strix OS OTA 包：根目录 `OtaFileInfo.json` + `nuttx_ap.bin` / `nuttx_bth.bin` / `nuttx_apc1.bin` / `nuttx_ota.bin` / `hifi.bin` / 各 `nand_*` 分区镜像 |
-| 主镜像 | `nuttx_ap.bin` 9,382,470 B，MD5 `a37f17a7eb69d3e6a317a062589619d6`，SHA-256 `ff9c7268…be611d` |
-| 构建 | 补丁与构建脚本沿用 [lens-native](https://github.com/w65467991/lens-native-public) 的 `firmware/` 工作区（`build_cfw.sh` + `patches/`），在本地台架目录 `combined-ours2/` 里合成，明细见 [firmware/README.md](firmware/README.md) |
+| 主镜像 | `nuttx_ap.bin` 9,501,696 B，MD5 `81ee20f6d8c2355b7dd9aab1ad8b615c`，SHA-256 `7d9a7ce1…d279bc8` |
+| 与原厂的关系 | **其余 23 个文件与原厂 1.0.8.13 逐字节一致**；清单只改了 `nuttx_ap.bin` 的 `Size` / `Md5` 两项 |
+| 模块 | Glassly CFW，**119,960 字节**，身份串 `GLASSLYCFW-IO/111`（上游 [tetramo-labs/glassly-cfw](https://github.com/tetramo-labs/glassly-cfw)，MIT，见 [firmware/THIRD-PARTY-NOTICES.md](firmware/THIRD-PARTY-NOTICES.md)） |
+| 构建 | 原厂整包替换 `nuttx_ap.bin` 后重算清单打包。**r111 模块本身的构建过程未在本仓库留档**——`lens-native` 的 `patches/` 无 1.0.8.13 符号表，仓库里的补丁清单是从成品反推的。明细见 [firmware/README.md](firmware/README.md) |
+| 台架 | Renode smoke test 11 项全 PASS（配对 / IDENT / DIAG / PAGE / RASTER 双眼像素 1.0 / 手势）；**真机一次没刷过** |
 
 **两种用法，效果完全一样：**
 
@@ -248,7 +251,7 @@ docs/screens/                界面截图（模拟器，未连接真机）
 
 **先看清楚再动手，本项目没有任何担保。**
 
-- **固件包是自建且未验证的。** 仓库与 APK 里都分发自建固件包（原厂 1.0.8.13 + Moss 扩展），它是从原厂镜像改出来的，**没有在真机上刷过一次**；目前只在 Renode 台架上跑通过一个最小握手（`0x7E` → `OURS-OK`）。刷它很可能变砖、掉保修、甚至进不去恢复模式，官方没有公开回滚通道，能不能刷回原厂包本项目不保证。包体、校验值与来源见 [firmware/README.md](firmware/README.md)。
+- **固件包是自建且未验证的。** 仓库与 APK 里都分发自建固件包（原厂 1.0.8.13 整包，`nuttx_ap.bin` 含 Glassly r111 模块），它是从原厂镜像改出来的，**没有在真机上刷过一次**。台架（Renode）上验到的是「能启动、Glassly 通道能应答、像素页能渲染」，但台架**不建模**刷写后的重启、recovery installer 与 OTA 校验——那部分只能真机验。刷它很可能变砖、掉保修、甚至进不去恢复模式，官方没有公开回滚通道，能不能刷回原厂包本项目不保证。包体、校验值与来源见 [firmware/README.md](firmware/README.md)。
 - **刷写后果自负。** App 在推送前会弹窗要求勾选确认，点下「确认推送」之后，设备损坏、数据丢失、保修失效及由此产生的任何后果，全部由刷写者承担，与本项目作者无关。
 - **协议是逆向得来的。** 帧格式、通道号、`0xF0` 扩展都来自对 1.0.8.13 的静态分析与抓包，官方一次 OTA 就可能让全部假设失效。不要把它当成稳定接口依赖。
 - **旁听与录音的合规责任在使用者。** 会议、课堂、通话的录音与转写，各地法律对"告知/同意"的要求不同；录制他人语音前请自行取得同意，不要把本工具用于取证、监控或任何未经许可的窃听场景。
