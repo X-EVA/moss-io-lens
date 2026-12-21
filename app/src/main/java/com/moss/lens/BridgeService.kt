@@ -1409,7 +1409,11 @@ internal class BridgeService : Service() {
             else -> completion(Result.failure(IllegalArgumentException("未知工具：$name")))
         }
     }
-    fun clearAgent() { invalidateAnswer(AnswerSource.MOBILE_AGENT); agent.clear() }
+    /**
+     * 换模型服务商时调用。原先只清 UI 上的问答，LocalBrain 的历史（含磁盘副本）留着，
+     * 于是旧服务商的对话会跟着下一轮一起发给新地址。
+     */
+    fun clearAgent() { invalidateAnswer(AnswerSource.MOBILE_AGENT); agent.newConversation() }
     fun connectCodex() { invalidateAnswer(AnswerSource.COMPUTER_CODEX); codex.connect() }
     fun closeCodex() { invalidateAnswer(AnswerSource.COMPUTER_CODEX); codex.close() }
     fun newCodexConversation() {

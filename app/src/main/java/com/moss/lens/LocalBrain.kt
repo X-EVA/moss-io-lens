@@ -663,6 +663,9 @@ internal class LocalBrain(
                                     .put("content", "TOOL_DENIED: 本轮工具调用已达上限 $MAX_TOOL_CALLS"))
                                 continue
                             }
+                            // 取消之后不再执行后面的工具：超时检查之外，原先这里没有看 session，
+                            // 一次取消之后同一轮剩下的几个工具调用仍会逐个执行。
+                            if (session != gen) return fail("CANCELLED", "CANCELLED", base, t0, ttfb, toolCount)
                             if (expired()) return fail("TIMEOUT", "DEADLINE", base, t0, ttfb, toolCount)
                             val name = tc.optJSONObject("function")?.optString("name").orEmpty()
                             val argsRaw = tc.optJSONObject("function")?.optString("arguments").orEmpty()
@@ -703,9 +706,12 @@ internal class LocalBrain(
                     // No visible text: never surface reasoning as an answer, but give one retry.
                     noText++
                     VoiceDiag.log("BRAIN no-text round=$round streak=$noText")
+                    if (session != gen) return fail("CANCELLED", "CANCELLED", base, t0, ttfb, toolCount)
                     if (noText >= 2) return fail("NO_TEXT_2X", "NO_TEXT_2X", base, t0, ttfb, toolCount)
                     return@repeat // one more chance with the same messages
                 }
+                // 取消之后这一轮不再产生任何副作用：既不重发请求，也不写进历史。
+                if (session != gen) return fail("CANCELLED", "CANCELLED", base, t0, ttfb, toolCount)
                 if (toolCount == 0 && CLAIM.containsMatchIn(content)) {
                     VoiceDiag.log("BRAIN lie detected chars=${content.length} text=${VoiceDiag.snippet(content)}")
                     val safe = "⚠️ 我没有真正执行这个操作（没有调用任何工具）。请再说一次，或换个说法，我会先请你确认。"
@@ -737,6 +743,9 @@ internal class LocalBrain(
 
     /** Map MCP-style names to the App's existing tool names; in-process, no HTTP. */
     private fun invoke(name: String, args: JSONObject, session: Int): Result<JSONObject> {
+        // 取消后不再执行任何工具。原先只有写操作在确认卡之后才看 session，
+        // 只读工具在取消之后仍会被执行一次。
+        if (session != gen) return Result.failure(IllegalStateException("CANCELLED"))
         if (name !in TOOL_WHITELIST) return Result.failure(IllegalArgumentException("TOOL_DENIED: 未知工具 $name"))
         REFUSED[name]?.let { return Result.failure(IllegalArgumentException(it)) }
         if (name in MUTATING) {

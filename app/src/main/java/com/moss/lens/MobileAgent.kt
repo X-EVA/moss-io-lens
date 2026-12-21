@@ -125,7 +125,13 @@ internal class MobileAgent(private val settings: AppSettings, private val reposi
     /** Voice path: run a turn through the local agent without touching harness/generation.
      *  Callback is delivered on the main thread. */
     fun answerLocally(text: String, context: String, onDelta: (String) -> Unit = {}, done: (LocalBrain.Reply) -> Unit) {
-        localBrain.submit(text, context, isVoice = true, onDelta = onDelta, done = done)
+        val accepted = localBrain.submit(text, context, isVoice = true, onDelta = onDelta, done = done)
+        if (!accepted) {
+            // submit() refuses while another turn is running. Dropping the return value here
+            // meant the voice question vanished with nothing said to the wearer.
+            VoiceDiag.log("BRAIN voice rejected: 上一轮还在处理")
+            main.post { done(LocalBrain.Reply("", "BUSY", "上一轮还在处理，本次未发送", "", 0, 0, 0)) }
+        }
     }
 
     fun localAvailable(): Boolean =
