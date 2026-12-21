@@ -100,7 +100,10 @@ internal class LocalAsr(
             windowSize = 0; vad.acceptWaveform(chunk)
         }
         vad.flush(); drain()
-        finished()
+        // 这里没有任何一段解码结束，只是看一眼「是不是已经没有在解码的了」。
+        // 以前这里也减一次计数：flush 刚排进去的最后一段还没解码，计数就归零、本轮被标成结束，
+        // 解出来的文字随后被 !ended 挡掉 —— 停止收音时还在解码的那一句（常常是唯一一句）就丢了。
+        finished(decoded = false)
     }
 
     @Synchronized fun cancel() {
@@ -131,9 +134,10 @@ internal class LocalAsr(
         }
     }
 
-    private fun finished() {
+    /** [decoded]：一段解码刚结束（成功或失败）。本轮在「不再进音频」且「没有在解码的段」时才算完。 */
+    private fun finished(decoded: Boolean = true) {
         val done = synchronized(this) {
-            queued--
+            if (decoded) queued--
             finishing && queued <= 0 && !ended
         }
         if (done) { ended = true; completed() }
