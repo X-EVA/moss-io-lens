@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.moss.lens
 
+import com.moss.lens.glassly.GlasslyWire
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -45,6 +46,9 @@ internal data class MossFirmwareState(
 ) {
     val legacyStage1: Boolean get() = kind == "stage1"
 
+    /** A Glassly CFW (r111 and later): answers QUERY, ignores the 0x7E probe. */
+    val glassly: Boolean get() = kind == "glassly"
+
     fun toJson(): JSONObject {
         val caps = JSONArray()
         MossCaps.labels(capabilities).forEach { caps.put(it) }
@@ -79,6 +83,12 @@ internal class MossFirmware(
     private val send: (ByteArray, (Result<Unit>) -> Unit) -> Unit,
     private val log: (String) -> Unit,
     private val changed: () -> Unit,
+    /**
+     * Asks the Glassly channel for its IDENT. The Glassly CFW (r111 and later) answers
+     * QUERY but ignores the 0x7E probe below, so without this the firmware page would
+     * report a patched device as stock. Must not throw; null means "no Glassly channel".
+     */
+    private val glasslyProbe: () -> GlasslyWire.Ident? = { null },
 ) {
     companion object {
         private val LEGACY_REPLY = "OURS-OK".toByteArray(Charsets.UTF_8)
@@ -125,7 +135,7 @@ internal class MossFirmware(
                 val sent = sendQuery()
                 val found = if (sent) awaitReply() else null
                 if (closed || generation != gen) return@execute
-                val next = found ?: stockState()
+                val next = found ?: glasslyState() ?: stockState()
                 synchronized(lock) { pending = false }
                 state = next.copy(busy = false)
                 log("STEP_MOSS_FW kind=${next.kind} proto=${next.protocolVersion} ver=${next.firmwareVersion} build=${next.build} caps=${next.capabilities}")
@@ -275,6 +285,26 @@ internal class MossFirmware(
             ((bytes[1].toInt() and 0xff) shl 8) or
             ((bytes[2].toInt() and 0xff) shl 16) or
             ((bytes[3].toInt() and 0xff) shl 24)
+
+    /**
+     * The Glassly CFW (r111 and later) answers QUERY with IDENT and ignores the 0x7E probe,
+     * so it is recognised here instead of being reported as stock. Capabilities stay 0: the
+     * IDENT flags are the Glassly feature set, not the Moss bitmask, and must not be read as one.
+     */
+    private fun glasslyState(): MossFirmwareState? {
+        val ident = runCatching { glasslyProbe() }.getOrNull() ?: return null
+        return MossFirmwareState(
+            checked = true,
+            found = true,
+            kind = "glassly",
+            protocolVersion = 0,
+            edition = "Glassly CFW",
+            firmwareVersion = ident.name.ifBlank { "Glassly" },
+            build = "r${ident.revision} · ${ident.width}x${ident.height} · chunk ${ident.maxChunk}",
+            capabilities = 0,
+            notice = "已检测到 Glassly 像素通道（${ident.name.ifBlank { "未命名" }}）",
+        )
+    }
 
     private fun stockState() = MossFirmwareState(
         checked = true,

@@ -98,6 +98,7 @@ internal fun DeviceSettingsScreen(model: AppModel, onBack: () -> Unit) {
                     val capText = when {
                         caps.isNotEmpty() -> caps.joinToString(" / ")
                         moss.legacyStage1 -> "阶段 1 探针"
+                        moss.glassly -> "Glassly 像素通道"
                         else -> "基础协议"
                     }
                     Text("能力：$capText", style = MaterialTheme.typography.bodySmall, color = LensColors.TextMuted)

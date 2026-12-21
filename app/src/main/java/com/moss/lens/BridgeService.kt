@@ -181,6 +181,7 @@ internal class BridgeService : Service() {
             },
             log = ::onLog,
             changed = ::notifyUI,
+            glasslyProbe = { glassly.probeIdent() },
         )
         requests = GlassesRequests(main, connection::sendFrame)
         deviceSettings = GlassesDeviceSettings(requests, ::notifyUI)

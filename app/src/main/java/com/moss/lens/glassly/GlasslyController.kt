@@ -92,6 +92,20 @@ internal class GlasslyController(
 
     fun keepaliveNow() = worker.execute { runCatching { link.keepalive() } }
 
+    /**
+     * The glasses' Glassly IDENT without starting the page loop, for the firmware page.
+     * While the mirror runs the cached value is returned; otherwise one QUERY goes out.
+     * A QUERY is read-only and idempotent, and a late IDENT left in the link inbox is
+     * discarded by the next [GlasslyLink.query] drain, so this never disturbs the mirror.
+     * Blocking — call it off the main thread.
+     */
+    fun probeIdent(): GlasslyWire.Ident? {
+        if (running) return link.ident
+        return runCatching {
+            worker.submit(java.util.concurrent.Callable { link.query() }).get(6, TimeUnit.SECONDS)
+        }.getOrNull()
+    }
+
     /** Paints the current content locally without touching the glasses (layout check). */
     fun previewNow() = worker.execute {
         runCatching {

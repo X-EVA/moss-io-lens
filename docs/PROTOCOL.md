@@ -69,6 +69,10 @@ AA 55 | len(2, BE) | seq(2, BE) | flags(1) | protocol(1) | payload… | CRC16(2,
 - 原厂固件：1.8 s 内无应答 → `kind=stock`，界面只显示官方版本。
 - 阶段 1 自建固件：对任意 `0x7E` 载荷回 ASCII `OURS-OK` → `kind=stage1`，不解析版本。
 - 阶段 2 及以后：回上面的 TLV → `kind=moss`，按 `proto` 与能力位决定功能开关。
+- **Glassly CFW（r111 及以后）**：不认 `0x7E` 前缀，会静默忽略。因此 `0x7E` 探测超时后
+  追加一路 Glassly `QUERY`（只读、幂等），认到 `IDENT` → `kind=glassly`。
+  此时 `capabilities` 保持 0：`IDENT` 的 `flags` 是 Glassly 特性集，**不是** Moss 位图，
+  不能按 `MossCaps` 解释。镜屏本身走 `glassly/*`，与这条探测互不干扰。
 
 App 侧实现：`MossFirmware.kt`；MCP 工具：`moss_firmware`。
 
