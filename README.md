@@ -6,7 +6,7 @@
 
 > 同名的 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 仓库是**另一件东西**——macOS 蓝牙桥（Swift），不是本工程的安卓底座，代码也不相通。
 >
-> 当前版本 `2.0.0-moss`（versionCode 50）。Debug 包名 `com.moss.lens.debug`。**2.0 换了包名**：与 1.x 老包 `com.openrayneo.android.lens` 并存、互不覆盖，但数据不互通——装 2.0 等于全新安装，建议先卸载 1.x（两者同时开后台常驻会抢同一个 MCP 端口）。
+> 当前版本 `2.0.1-moss`（versionCode 51）。Debug 包名 `com.moss.lens.debug`。**2.0 换了包名**：与 1.x 老包 `com.openrayneo.android.lens` 并存、互不覆盖，但数据不互通——装 2.0 等于全新安装，建议先卸载 1.x（两者同时开后台常驻会抢同一个 MCP 端口）。
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：仓库与 APK 里都带着自建固件包（原厂 1.0.8.13 + Moss 扩展），**一次真机都没刷过**；刷机可能变砖且掉保修，录音转写需自行合规。
 
@@ -18,18 +18,18 @@
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `moss-2.0.0-moss.apk`（约 103.5 MiB，含内置固件包） |
-| 版本 | `2.0.0-moss`（versionCode 50） |
+| 文件 | `moss-2.0.1-moss.apk`（约 101.8 MiB，含内置固件包） |
+| 版本 | `2.0.1-moss`（versionCode 51） |
 | 包名 | `com.moss.lens.debug`（2.0 新包名；1.x 为 `com.openrayneo.android.lens`） |
 | 最低系统 | Android 12（compileSdk 36） |
 | 架构 | arm64-v8a |
-| SHA-256 | `f1a80a3f0ba3baf1219e5bcd2c1aa7b4ea93c3ecd20e1e6e1d160a45e7c36296` |
+| SHA-256 | `84f87d52165e7e2ce1efe2e4ec463407669175dc896cc0c17b425314814203b4` |
 
 ```bash
 # 校验
-sha256sum moss-2.0.0-moss.apk
+sha256sum moss-2.0.1-moss.apk
 # 安装（手机开 USB 调试）
-adb install -r moss-2.0.0-moss.apk
+adb install -r moss-2.0.1-moss.apk
 ```
 
 三点必须说清楚：
@@ -187,6 +187,29 @@ APK 里不带大模型，也故意不做首次启动的弹窗引导——说明�
 它验证的是 **App 发出去的每一帧、每一个字节都对**。
 
 **仍然没有设备验证的是眼镜那一侧**：真实写入、重新上电后能否起来、DSP 加载。软件侧已经测到头，固件能不能真刷进去仍需有人拿眼镜试。
+
+### 2.0.1：Glassly DIAG 全量解析
+
+2.0 只解了 DIAG 的 `source` / `uiModule` / `tick` 三个字段，其余全躺在 `raw` 里，
+而且 `GlasslyLink.onFrame` 收到 DIAG 直接 `return`——固件诊断一个字节都读不出来。
+2.0.1 把这条线补完：
+
+- `GlasslyWire.Diag` 按 lens-native `PROTOCOL.md` 解全 182 字节：基础块 39 B
+  （entry / ctx / regRc / sendRc / timer / 堆四项 / storeKiB），
+  以及 scene、head、sensors、neck、mic、micModes、link、dsp 八个追加块。
+  追加块按长度逐个放开，旧 revision 的短包照样能解析，缺的块属性为 `null`。
+- `GlasslyLink` 收到 DIAG 记入 `lastDiag` 并回调 `onDiag`，**不进应答队列**——
+  DIAG 永远不会满足正在等待 ACK / PAGE / IDENT 的 `awaitReply`。
+- MCP 工具 `glassly_status` 在有 DIAG 时附带 `diag` 对象，App 日志打一行摘要。
+- 线格式与字段语义写进 [docs/PROTOCOL.md §5](docs/PROTOCOL.md)。
+
+验证：159 单测 0 失败（新增 4 项 DIAG 用例：182 字节全块解码、旧 revision 短包、
+每个块恰好在其 revision 边界出现、20 字节包不被认成 DIAG）；
+lint 0 Error / 82 Warning / 5 Hint，与基线一致。
+
+r111 台架实测样本（182 B）：`entry 0x1978e478`、`regRc 0`、`sendRc 0`、
+`dsp frames 0 / clock 6912 / sent 4 / taken 4 / asked 0 / user 20 / level 19`。
+**真机仍未验证**——DIAG 的解析结果只在台架与单测里核对过。
 
 ## 构建
 

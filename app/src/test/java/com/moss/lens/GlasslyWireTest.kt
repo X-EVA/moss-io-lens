@@ -159,5 +159,188 @@ class GlasslyWireTest {
         assertEquals(segment.size, (bundle[2].toInt() and 0xff) or ((bundle[3].toInt() and 0xff) shl 8))
         assertArrayEquals(segment, bundle.copyOfRange(4, bundle.size))
     }
+
+    /**
+     * A DIAG reply laid out as airlink.c `cfw_air_diag` / `cfw_dsp_diag` write it.
+     * `length` 182 is what r111 sends; shorter values model an older revision.
+     */
+    private fun diagPayload(length: Int = 182): ByteArray {
+        val out = ByteArray(length)
+        out[0] = GlasslyWire.RPL_DIAG.toByte()
+        fun put16(at: Int, v: Int) {
+            if (at + 1 >= length) return
+            out[at] = (v and 0xff).toByte()
+            out[at + 1] = ((v ushr 8) and 0xff).toByte()
+        }
+        fun put32(at: Int, v: Long) {
+            put16(at, (v and 0xffff).toInt())
+            put16(at + 2, ((v ushr 16) and 0xffff).toInt())
+        }
+        fun put8(at: Int, v: Int) { if (at < length) out[at] = v.toByte() }
+
+        put8(1, 2)                          // source 2: queued from the LVGL handler
+        put32(2, 0x1978e478L)               // entry: the r111 module's RAM address
+        put32(6, 0x20001234L)               // ctx
+        put8(10, 1)                         // uiModule
+        put8(11, 0)                         // regRc
+        put8(12, 0)                         // sendRc
+        put32(13, 40_000L)                  // timer
+        put32(17, 12_345L)                  // tick
+        put32(21, 0x00080000L)              // arena
+        put32(25, 0x00010000L)              // free
+        put32(29, 0x00008000L)              // largest
+        put32(33, 0x00070000L)              // inuse
+        put16(37, 256)                      // storeKiB
+        put32(39, 3); put32(43, 5); put16(47, 12); put16(49, 30)          // scene
+        put32(51, 7); put8(55, 1); put8(56, 45); put8(57, 2)               // head
+        put16(58, -12 and 0xffff); put16(60, 9); put8(62, 7); put8(63, 0)  // sensors
+        put8(64, 255); put8(65, 1); put8(66, 1); put8(67, 1); put8(68, 1)  // neck
+        put8(69, 4); put8(70, 1); put8(71, 1); put8(72, 3)
+        put32(73, java.lang.Float.floatToIntBits(2.5f).toLong() and 0xffff_ffffL)
+        put8(77, 1); put8(78, 2); put16(79, 3)                             // mic
+        // micModes @81..133 stay zero; only its length is asserted
+        put16(133, 6); put16(135, 8); put16(137, 100); put16(139, 1)       // link
+        put16(141, 2); put16(143, 3); put16(145, 512)
+        put8(147, 2); put8(148, 2); put8(149, 0xff); put8(150, 4); put8(151, 8); put8(152, 1)
+        put16(153, 1); put16(155, 4); put16(157, 2)
+        put32(159, 9); put16(163, -3 and 0xffff); put16(165, 2)
+        put32(167, 0); put32(171, 6912); put16(175, 4); put16(177, 4)      // dsp
+        put8(179, 0); put8(180, 20); put8(181, 19)
+        return out
+    }
+
+    @Test
+    fun diagDecodesEveryBlockOfThe182ByteReply() {
+        val reply = GlasslyWire.parse(diagPayload())
+        assertTrue("expected a DIAG, got $reply", reply is GlasslyWire.Reply.DiagReply)
+        val diag = (reply as GlasslyWire.Reply.DiagReply).diag
+
+        assertEquals(182, diag.length)
+        assertEquals(2, diag.source)
+        assertEquals(0x1978e478L, diag.entry)
+        assertEquals(0x20001234L, diag.ctx)
+        assertEquals(1, diag.uiModule)
+        assertEquals(0, diag.regRc)
+        assertEquals(0, diag.sendRc)
+        assertEquals(40_000L, diag.timer)
+        assertEquals(12_345L, diag.tick)
+        assertEquals(0x00080000L, diag.arena)
+        assertEquals(0x00010000L, diag.free)
+        assertEquals(0x00008000L, diag.largest)
+        assertEquals(0x00070000L, diag.inuse)
+        assertEquals(256, diag.storeKiB)
+
+        val scene = requireNotNull(diag.scene)
+        assertEquals(3L, scene.renders)
+        assertEquals(5L, scene.copies)
+        assertEquals(12, scene.lastMs)
+        assertEquals(30, scene.maxMs)
+
+        val head = requireNotNull(diag.head)
+        assertEquals(7L, head.events)
+        assertEquals(1, head.direction)
+        assertEquals(45, head.angle)
+        assertEquals(2, head.config)
+
+        val sensors = requireNotNull(diag.sensors)
+        assertEquals(-12, sensors.pitch)
+        assertEquals(9, sensors.cfwHeadEvents)
+        assertEquals(7, sensors.set)
+        assertEquals(0, sensors.rc)
+
+        val neck = requireNotNull(diag.neck)
+        assertEquals(255, neck.probe)
+        assertEquals(1, neck.pendingSuspend)
+        assertEquals(1, neck.started)
+        assertEquals(1, neck.resumed)
+        assertEquals(1, neck.initialized)
+        assertEquals(4, neck.handlers)
+        assertEquals(1, neck.thresholdPending)
+        assertEquals(1, neck.bound)
+        assertEquals(3, neck.smState)
+        assertEquals(2.5f, neck.threshold, 0f)
+
+        val mic = requireNotNull(diag.mic)
+        assertEquals(1, mic.mic)
+        assertEquals(2, mic.rxMostUsed)
+        assertEquals(3, mic.rxDropped)
+
+        assertEquals(52, requireNotNull(diag.micModes).size)
+
+        val link = requireNotNull(diag.link)
+        assertEquals(6, link.interval)
+        assertEquals(8, link.latency)
+        assertEquals(100, link.timeout)
+        assertEquals(1, link.reports)
+        assertEquals(2, link.asked)
+        assertEquals(3, link.asks)
+        assertEquals(512, link.mtu)
+        assertEquals(2, link.txPhy)
+        assertEquals(2, link.rxPhy)
+        assertEquals(0xFF, link.rate)
+        assertEquals(4, link.boundFrames)
+        assertEquals(8, link.bits)
+        assertEquals(1, link.purged)
+        assertEquals(1, link.q0Now)
+        assertEquals(4, link.q0Max)
+        assertEquals(2, link.q1Now)
+        assertEquals(9L, link.dropped)
+        assertEquals(-3, link.crownRemainder)
+        assertEquals(2, link.crownDetentsDropped)
+
+        val dsp = requireNotNull(diag.dsp)
+        assertEquals(0L, dsp.frames)
+        assertEquals(6912L, dsp.clock)
+        assertEquals(4, dsp.sent)
+        assertEquals(4, dsp.taken)
+        assertEquals(0, dsp.asked)
+        assertEquals(20, dsp.user)
+        assertEquals(19, dsp.level)
+
+        val json = diag.toJson()
+        assertEquals("0x1978e478", json.getString("entry"))
+        assertEquals("none", json.getJSONObject("link").getString("rate"))
+        assertEquals(6912L, json.getJSONObject("dsp").getLong("clock"))
+    }
+
+    @Test
+    fun diagFromAnOlderRevisionOmitsTheLaterBlocks() {
+        // revision 10 and earlier stop after tick: no heap block, nothing after it
+        val reply = GlasslyWire.parse(diagPayload(21))
+        val diag = (reply as GlasslyWire.Reply.DiagReply).diag
+        assertEquals(21, diag.length)
+        assertEquals(2, diag.source)
+        assertEquals(0x1978e478L, diag.entry)
+        assertEquals(12_345L, diag.tick)
+        assertEquals(0L, diag.arena)
+        assertEquals(0, diag.storeKiB)
+        assertEquals(null, diag.scene)
+        assertEquals(null, diag.link)
+        assertEquals(null, diag.dsp)
+        assertEquals(null, diag.micModes)
+    }
+
+    @Test
+    fun diagBlocksAppearExactlyAtTheirRevisionBoundary() {
+        fun blocks(size: Int) = (GlasslyWire.parse(diagPayload(size)) as GlasslyWire.Reply.DiagReply).diag
+        assertEquals(null, blocks(50).scene)
+        assertEquals(3L, requireNotNull(blocks(51).scene).renders)
+        assertEquals(null, blocks(57).head)
+        assertEquals(7L, requireNotNull(blocks(58).head).events)
+        assertEquals(null, blocks(76).neck)
+        assertEquals(255, requireNotNull(blocks(77).neck).probe)
+        assertEquals(null, blocks(132).micModes)
+        assertEquals(52, requireNotNull(blocks(133).micModes).size)
+        assertEquals(null, blocks(166).link)
+        assertEquals(512, requireNotNull(blocks(167).link).mtu)
+        assertEquals(null, blocks(181).dsp)
+        assertEquals(20, requireNotNull(blocks(182).dsp).user)
+    }
+
+    @Test
+    fun diagShorterThanTheHeaderIsNotADiag() {
+        val short = GlasslyWire.parse(diagPayload(20))
+        assertTrue("a 20-byte DIAG must not parse as one, got $short", short !is GlasslyWire.Reply.DiagReply)
+    }
 }
 

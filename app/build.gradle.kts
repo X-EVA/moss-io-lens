@@ -13,8 +13,8 @@ android {
         applicationId = "com.moss.lens"
         minSdk = 33
         targetSdk = 36
-        versionCode = 50
-        versionName = "2.0.0"
+        versionCode = 51
+        versionName = "2.0.1"
         ndk { abiFilters += providers.gradleProperty("openrayneo.abis").orElse("arm64-v8a").get().split(',') }
     }
     buildTypes {

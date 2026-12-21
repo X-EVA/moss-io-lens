@@ -58,8 +58,11 @@ internal class GlasslyLink(
     @Volatile var ident: GlasslyWire.Ident? = null; private set
     @Volatile var pageOpen = false; private set
     @Volatile var lastError: String? = null
+    /** The latest DIAG the glasses sent; the firmware emits one right after IDENT and another after the LVGL hop. */
+    @Volatile var lastDiag: GlasslyWire.Diag? = null; private set
     @Volatile var onGesture: ((GlasslyWire.Gesture) -> Unit)? = null
     @Volatile var onPageState: ((GlasslyWire.PageState) -> Unit)? = null
+    @Volatile var onDiag: ((GlasslyWire.Diag) -> Unit)? = null
 
     private var shown: LensCanvas? = null
     private var frameId = 0
@@ -76,7 +79,13 @@ internal class GlasslyLink(
         val reply = GlasslyWire.parse(payload)
         when (reply) {
             is GlasslyWire.Reply.GestureReply -> { onGesture?.invoke(reply.gesture); return }
-            is GlasslyWire.Reply.DiagReply -> return
+            is GlasslyWire.Reply.DiagReply -> {
+                // Diagnostics only: recorded and handed on, never queued in the inbox, so a
+                // DIAG can never satisfy an awaitReply waiting for an ACK, PAGE or IDENT.
+                lastDiag = reply.diag
+                onDiag?.invoke(reply.diag)
+                return
+            }
             is GlasslyWire.Reply.PageReply -> {
                 pageOpen = reply.state.open
                 if (!reply.state.open) shown = null

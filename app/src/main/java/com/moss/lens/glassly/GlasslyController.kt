@@ -47,6 +47,12 @@ internal class GlasslyController(
     var active: Boolean = false; private set
     val pageOpen get() = link.pageOpen
 
+    /** The latest DIAG the glasses sent; null until the first QUERY has been answered. */
+    val lastDiag: GlasslyWire.Diag? get() = link.lastDiag
+
+    /** Called for every DIAG; diagnostics only, never queued as a reply to anything. */
+    fun onDiag(handler: (GlasslyWire.Diag) -> Unit) { link.onDiag = handler }
+
     private var lastCanvas: LensCanvas? = null
     private var lastKeepalive = 0L
     private var failures = 0

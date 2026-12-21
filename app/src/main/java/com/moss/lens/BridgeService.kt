@@ -106,6 +106,8 @@ internal class BridgeService : Service() {
     private lateinit var glassly: GlasslyController
     @Volatile var glasslyActive = false; private set
     @Volatile var glasslyStatus = "镜屏未开启"; private set
+    /** The latest DIAG the glasses sent; surfaced in the device page and in `glassly_status`. */
+    @Volatile var glasslyDiag: GlasslyWire.Diag? = null; private set
     @Volatile var glasslyPreview: android.graphics.Bitmap? = null; private set
     lateinit var mossFirmware: MossFirmware; private set
     private val glasslySeq = java.util.concurrent.atomic.AtomicInteger(0)
@@ -172,6 +174,11 @@ internal class BridgeService : Service() {
             status = { glasslyStatus = it; notifyUI() },
             preview = { glasslyPreview = it; notifyUI() },
         )
+        glassly.onDiag { diag ->
+            glasslyDiag = diag
+            onLog("GLASSLY diag len=${diag.length} source=${diag.source} entry=0x%08x ui=${diag.uiModule} reg=${diag.regRc} send=${diag.sendRc}".format(diag.entry))
+            notifyUI()
+        }
         mossFirmware = MossFirmware(
             send = { payload, done ->
                 val seq = glasslySeq.getAndIncrement() and 0xffff
@@ -1398,8 +1405,12 @@ internal class BridgeService : Service() {
                 pushGlasslyLine(args.optString("text"))
                 completion(Result.success(JSONObject().put("glasslyActive", glasslyActive).put("text", args.optString("text"))))
             }
-            "glassly_status" -> completion(Result.success(JSONObject().put("active", glasslyActive)
-                .put("status", glasslyStatus).put("pageOpen", glassly.pageOpen)))
+            "glassly_status" -> {
+                val out = JSONObject().put("active", glasslyActive)
+                    .put("status", glasslyStatus).put("pageOpen", glassly.pageOpen)
+                glassly.lastDiag?.let { out.put("diag", it.toJson()) }
+                completion(Result.success(out))
+            }
             "glassly_preview" -> {
                 previewGlassly()
                 completion(Result.success(JSONObject().put("painted", true).put("note", "本地绘制，不向眼镜发帧")))

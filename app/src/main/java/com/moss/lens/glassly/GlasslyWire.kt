@@ -3,6 +3,7 @@
 package com.moss.lens.glassly
 
 import com.moss.lens.ProtocolCodec
+import org.json.JSONObject
 
 /**
  * Business 0xF0 (Glassly CFW) wire format, phone side.
@@ -143,7 +144,159 @@ internal object GlasslyWire {
             }
     }
 
-    data class Diag(val source: Int, val uiModule: Int, val tick: Long, val raw: ByteArray)
+    /**
+     * DIAG, the firmware's diagnostics reply. Offsets follow lens-native's
+     * `firmware/docs/PROTOCOL.md`:
+     *
+     * ```
+     * [15][source u8][entry u32][ctx u32][uiModule u8][regRc i8][sendRc i8][timer u32][tick u32]
+     *      [arena u32][free u32][largest u32][inuse u32][storeKiB u16]                 39 B
+     *      [sceneRenders u32][sceneCopies u32][sceneLastMs u16][sceneMaxMs u16]        @39  rev 11
+     *      [headEvents u32][headDirection u8][headAngle u8][headConfig u8]             @51  rev 13
+     *      [headPitch i16][cfwHeadEvents u16][sensors u8][sensorRc i8]                 @58  rev 16
+     *      [probe u8][neckPendingSuspend u8][neckStarted u8][neckResumed u8]
+     *      [neckInitialized u8][neckHandlers u8][neckThresholdPending u8][neckBound u8]
+     *      [smState u8][neckThreshold f32]                                              @64  rev 17
+     *      [mic u8][rxMostUsed u8][rxDropped u16]                                      @77  rev 102
+     *      [micModes 52 B]                                                             @81  rev 106
+     *      [link 34 B]                                                                 @133 rev 107
+     *      [dsp 15 B]                                                                  @167 rev 108
+     * ```
+     *
+     * Older revisions send a shorter packet, so every block after the base is nullable and
+     * gated on [raw]'s length; the heap fields need 39 bytes and read 0 below that.
+     * r111 sends all of them (182 bytes). `source` 1 = straight from the RNLink RX callback,
+     * 2 = queued from the LVGL message handler (proves the thread hop).
+     */
+    data class Diag(
+        val source: Int,
+        val entry: Long,
+        val ctx: Long,
+        val uiModule: Int,
+        val regRc: Int,
+        val sendRc: Int,
+        val timer: Long,
+        val tick: Long,
+        val arena: Long,
+        val free: Long,
+        val largest: Long,
+        val inuse: Long,
+        val storeKiB: Int,
+        val raw: ByteArray,
+    ) {
+        val length: Int get() = raw.size
+
+        private fun u8(at: Int) = raw[at].toInt() and 0xff
+        private fun i8(at: Int) = raw[at].toInt()
+        private fun u16(at: Int) = (raw[at].toInt() and 0xff) or ((raw[at + 1].toInt() and 0xff) shl 8)
+        private fun i16(at: Int) = u16(at).toShort().toInt()
+        private fun u32(at: Int) = u16(at).toLong() or (u16(at + 2).toLong() shl 16)
+
+        /** Revision 11, at byte 39: how much the scene was drawn and how long it took. */
+        data class Scene(val renders: Long, val copies: Long, val lastMs: Int, val maxMs: Int)
+
+        /** Revision 13, at byte 51: `headConfig` 0 unset, 1 stock applied, 2 no monitor, 3/4 write failed. */
+        data class Head(val events: Long, val direction: Int, val angle: Int, val config: Int)
+
+        /** Revision 16, at byte 58: `set` is 1 compass, 2 head, 4 IMU; `rc` the last start result. */
+        data class Sensors(val pitch: Int, val cfwHeadEvents: Int, val set: Int, val rc: Int)
+
+        /** Revision 17, at byte 64: the stock neck monitor's state; `probe` 255 = rpmsg endpoint unbound. */
+        data class Neck(
+            val probe: Int, val pendingSuspend: Int, val started: Int, val resumed: Int,
+            val initialized: Int, val handlers: Int, val thresholdPending: Int, val bound: Int,
+            val smState: Int, val threshold: Float,
+        )
+
+        /** lens-native revision 102, at byte 77: the microphone and RX uplink counters. */
+        data class Mic(val mic: Int, val rxMostUsed: Int, val rxDropped: Int)
+
+        /** lens-native revision 107, at byte 133: the air link. `rate` 0xFF = no stream in force. */
+        data class Link(
+            val interval: Int, val latency: Int, val timeout: Int, val reports: Int,
+            val asked: Int, val asks: Int, val mtu: Int, val txPhy: Int, val rxPhy: Int,
+            val rate: Int, val boundFrames: Int, val bits: Int, val purged: Int,
+            val q0Now: Int, val q0Max: Int, val q1Now: Int, val dropped: Long,
+            val crownRemainder: Int, val crownDetentsDropped: Int,
+        )
+
+        /** lens-native revision 108, at byte 167: what the stock knows about the audio DSP. */
+        data class Dsp(
+            val frames: Long, val clock: Long, val sent: Int, val taken: Int,
+            val asked: Int, val user: Int, val level: Int,
+        )
+
+        val scene: Scene? get() = if (raw.size >= 51) Scene(u32(39), u32(43), u16(47), u16(49)) else null
+        val head: Head? get() = if (raw.size >= 58) Head(u32(51), u8(55), u8(56), u8(57)) else null
+        val sensors: Sensors? get() = if (raw.size >= 64) Sensors(i16(58), u16(60), u8(62), i8(63)) else null
+        val neck: Neck? get() = if (raw.size >= 77) Neck(
+            u8(64), u8(65), u8(66), u8(67), u8(68), u8(69), u8(70), u8(71), u8(72),
+            Float.fromBits(u32(73).toInt()),
+        ) else null
+        val mic: Mic? get() = if (raw.size >= 81) Mic(u8(77), u8(78), u16(79)) else null
+
+        /** lens-native revision 106, at byte 81: 52 bytes of microphone-mode state, left raw. */
+        val micModes: ByteArray? get() = if (raw.size >= 133) raw.copyOfRange(81, 133) else null
+        val link: Link? get() = if (raw.size >= 167) Link(
+            u16(133), u16(135), u16(137), u16(139), u16(141), u16(143), u16(145),
+            u8(147), u8(148), u8(149), u8(150), u8(151), u8(152),
+            u16(153), u16(155), u16(157), u32(159), i16(163), u16(165),
+        ) else null
+        val dsp: Dsp? get() = if (raw.size >= 182) Dsp(
+            u32(167), u32(171), u16(175), u16(177), u8(179), u8(180), u8(181),
+        ) else null
+
+        /** Flattened for the MCP `glassly_status` tool; a block the firmware did not send is omitted. */
+        fun toJson(): JSONObject {
+            val out = JSONObject()
+                .put("length", length)
+                .put("source", source)
+                .put("entry", "0x%08x".format(entry))
+                .put("ctx", ctx)
+                .put("uiModule", uiModule)
+                .put("regRc", regRc)
+                .put("sendRc", sendRc)
+                .put("timer", timer)
+                .put("tick", tick)
+                .put("arena", arena)
+                .put("free", free)
+                .put("largest", largest)
+                .put("inuse", inuse)
+                .put("storeKiB", storeKiB)
+            scene?.let { out.put("scene", JSONObject().put("renders", it.renders).put("copies", it.copies).put("lastMs", it.lastMs).put("maxMs", it.maxMs)) }
+            head?.let { out.put("head", JSONObject().put("events", it.events).put("direction", it.direction).put("angle", it.angle).put("config", it.config)) }
+            sensors?.let { out.put("sensors", JSONObject().put("pitch", it.pitch).put("cfwHeadEvents", it.cfwHeadEvents).put("set", it.set).put("rc", it.rc)) }
+            neck?.let {
+                out.put("neck", JSONObject()
+                    .put("probe", it.probe).put("pendingSuspend", it.pendingSuspend)
+                    .put("started", it.started).put("resumed", it.resumed)
+                    .put("initialized", it.initialized).put("handlers", it.handlers)
+                    .put("thresholdPending", it.thresholdPending).put("bound", it.bound)
+                    .put("smState", it.smState).put("threshold", it.threshold.toDouble()))
+            }
+            mic?.let { out.put("mic", JSONObject().put("mic", it.mic).put("rxMostUsed", it.rxMostUsed).put("rxDropped", it.rxDropped)) }
+            micModes?.let { out.put("micModesBytes", it.size) }
+            link?.let {
+                out.put("link", JSONObject()
+                    .put("interval", it.interval).put("latency", it.latency).put("timeout", it.timeout)
+                    .put("reports", it.reports).put("asked", it.asked).put("asks", it.asks).put("mtu", it.mtu)
+                    .put("txPhy", it.txPhy).put("rxPhy", it.rxPhy)
+                    .put("rate", if (it.rate == 0xFF) "none" else it.rate)
+                    .put("boundFrames", it.boundFrames).put("bits", it.bits).put("purged", it.purged)
+                    .put("q0Now", it.q0Now).put("q0Max", it.q0Max).put("q1Now", it.q1Now)
+                    .put("dropped", it.dropped)
+                    .put("crownRemainder", it.crownRemainder)
+                    .put("crownDetentsDropped", it.crownDetentsDropped))
+            }
+            dsp?.let {
+                out.put("dsp", JSONObject()
+                    .put("frames", it.frames).put("clock", it.clock)
+                    .put("sent", it.sent).put("taken", it.taken)
+                    .put("asked", it.asked).put("user", it.user).put("level", it.level))
+            }
+            return out
+        }
+    }
 
     sealed interface Reply {
         data class IdentReply(val ident: Ident) : Reply
@@ -195,8 +348,19 @@ internal object GlasslyWire {
             kind == RPL_DIAG && payload.size >= 21 -> Reply.DiagReply(
                 Diag(
                     source = payload[1].toInt() and 0xff,
+                    entry = le32(payload, 2),
+                    ctx = le32(payload, 6),
                     uiModule = payload[10].toInt() and 0xff,
+                    regRc = payload[11].toInt(),
+                    sendRc = payload[12].toInt(),
+                    timer = le32(payload, 13),
                     tick = le32(payload, 17),
+                    // The heap block arrived with revision 10; a shorter packet still parses.
+                    arena = if (payload.size >= 39) le32(payload, 21) else 0L,
+                    free = if (payload.size >= 39) le32(payload, 25) else 0L,
+                    largest = if (payload.size >= 39) le32(payload, 29) else 0L,
+                    inuse = if (payload.size >= 39) le32(payload, 33) else 0L,
+                    storeKiB = if (payload.size >= 39) le16(payload, 37) else 0,
                     raw = payload,
                 )
             )
