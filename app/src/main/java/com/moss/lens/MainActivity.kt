@@ -36,6 +36,7 @@ import org.json.JSONObject
 
 internal class MainActivity : ComponentActivity() {
     private val model: AppModel by viewModels()
+
     /** 深链要打开的工具 id：提到 Activity 层，冷启动与 onNewIntent 都能落到同一处。 */
     private val deepLinkTool = androidx.compose.runtime.mutableStateOf<String?>(null)
     private var exportRecord: String? = null
@@ -192,12 +193,24 @@ internal class MainActivity : ComponentActivity() {
                             },
                             onToggleMirror = {
                                 model.attempt {
-                                    if (model.service().mirrorActive) model.service().stopMirror()
-                                    else model.service().startMirror()
+                                    val svc = model.service()
+                                    if (svc.glasslyActive) {
+                                        svc.stopGlassly()
+                                    } else {
+                                        // 0xF0 像素页是自建固件真正拥有的一条通道；0x13 网格是原厂
+                                        // 字幕页，自建固件上页面会话常常起不来。界面按钮先走 0xF0。
+                                        if (svc.mirrorActive) svc.stopMirror()
+                                        svc.startGlassly()
+                                    }
                                 }
                             },
-                            onOpenDeviceSettings = { showDeviceSettings = true },
-                            onOpenModules = { showModules = true },
+                            onToggleAppsAnswer = {
+                                model.attempt {
+                                    val svc = model.service()
+                                    svc.setAppsAnswering(!svc.glassesApps.answering)
+                                }
+                            },
+                            onOpenDeviceSettings = { showDeviceSettings = true },                            onOpenModules = { showModules = true },
                             devices = model.state.devices,
                             onPickDevice = { device, bleOnly -> model.attempt { model.service().connect(device, bleOnly) } },
                         )
@@ -302,11 +315,14 @@ internal class MainActivity : ComponentActivity() {
         super.onResume()
         model.refreshPermissions()
         model.refreshBatteryState()
+        // 镜屏是单图层：前台才归 App，后台让回原厂桌面，否则两边同时重绘会闪。
+        runCatching { model.service().setForeground(true) }
         // M2：回前台恢复平台计时（切后台 pauseAll 保留状态，见 v1.2 §7.3）。
         com.moss.lens.local.TimerService.resumeAll()
     }
 
     override fun onPause() {
+        runCatching { model.service().setForeground(false) }
         // 后台常驻开着时计时继续跑（前台服务在盯着），只有关掉常驻才按老逻辑暂停。
         if (!model.alwaysOn) com.moss.lens.local.TimerService.pauseAll()
         super.onPause()

@@ -85,6 +85,7 @@ internal fun MonetGlassesPage(
     model: AppModel,
     onConnect: () -> Unit,
     onToggleMirror: () -> Unit,
+    onToggleAppsAnswer: () -> Unit = {},
     onOpenDeviceSettings: () -> Unit,
     onOpenModules: () -> Unit,
     devices: List<com.moss.lens.RayneoConnection.Device> = emptyList(),
@@ -228,16 +229,29 @@ internal fun MonetGlassesPage(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            QuietPill(if (s.mirrorActive) "停止镜屏" else "开启镜屏", onClick = onToggleMirror, enabled = linked)
+            QuietPill(if (s.glasslyActive || s.mirrorActive) "停止镜屏" else "开启镜屏", onClick = onToggleMirror, enabled = linked)
             Spacer(Modifier.weight(1f))
             Text(
                 when (s.glasses.link.phase) {
-                    LinkPhase.FULL -> if (s.mirrorActive) "镜屏正在占用画面" else "镜屏关闭中"
+                    LinkPhase.FULL -> when {
+                        s.glasslyActive -> "像素镜屏 · 540×220"
+                        s.mirrorActive -> "网格镜屏 · 原厂字幕页"
+                        else -> "镜屏关闭中"
+                    }
                     LinkPhase.CONNECTING -> "正在建立连接…"
                     else -> "请确认眼镜已开机并靠近手机"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = p.inkFaint,
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.padding(horizontal = 22.dp)) {
+            QuietPill(
+                if (s.glassesAppsAnswering) "关闭通道应答" else "开启通道应答",
+                onClick = onToggleAppsAnswer,
+                enabled = linked,
             )
         }
 
@@ -260,6 +274,13 @@ internal fun MonetGlassesPage(
                         )
                     }
                     if (version.isNotBlank()) InfoRow("固件", version)
+                    // 0x06: the seven mini-programs live on the device, not in this App — read
+                    // them back instead of assuming the stock launcher is gone.
+                    InfoRow("内置程序", s.glassesApps)
+                    InfoRow(
+                        "通道应答",
+                        if (s.glassesAppsAnswering) "已开启 · 回 {\"type\":2}" else "关闭 · 眼镜每次连接最多重试 6 次",
+                    )
                     InfoRow("连接", if (s.glasses.link.phase == LinkPhase.FULL) "已连接" else "—", valueTint = p.ok)
                 }
             }

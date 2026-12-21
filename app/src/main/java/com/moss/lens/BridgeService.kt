@@ -115,6 +115,8 @@ internal class BridgeService : Service() {
     @Volatile var glasslyDiag: GlasslyWire.Diag? = null; private set
     @Volatile var glasslyPreview: android.graphics.Bitmap? = null; private set
     lateinit var mossFirmware: MossFirmware; private set
+    /** 0x06: what the glasses say they carry, and the (inferred) answer to their `type=1` asks. */
+    lateinit var glassesApps: GlassesApps; private set
     private val glasslySeq = java.util.concurrent.atomic.AtomicInteger(0)
     private val navigationObserver: () -> Unit = {
         if (notificationReadStatus != navigation.listenerState.detail) {
@@ -169,6 +171,10 @@ internal class BridgeService : Service() {
                 }
                 // 0x09 只用于固件升级。
                 if (frame.protocol == 0x09) step("固件升级") { ota.receive(frame) }
+                // 0x06 = the glasses telling us which mini-programs they carry and asking back.
+                if (frame.protocol == 0x06 && ::glassesApps.isInitialized) {
+                    step("应用通道") { glassesApps.receive(frame.payload) }
+                }
             }, ::onLog)
         glassly = GlasslyController(
             transport = object : GlasslyLink.Transport {
@@ -204,6 +210,14 @@ internal class BridgeService : Service() {
                 notifyUI()
             },
             glasslyProbe = { glassly.probeIdent() },
+        )
+        glassesApps = GlassesApps(
+            send = { body, done ->
+                val seq = glasslySeq.getAndIncrement() and 0xffff
+                connection.sendFrame(ProtocolCodec.frame(0x06, seq, body)) { result -> done(result.map { }) }
+            },
+            log = ::onLog,
+            changed = ::notifyUI,
         )
         requests = GlassesRequests(main, connection::sendFrame)
         deviceSettings = GlassesDeviceSettings(requests, ::notifyUI, { off ->
@@ -407,6 +421,7 @@ internal class BridgeService : Service() {
                     conversations.stop(); voiceTransport.disconnected(); voiceAudio.stop()
                     requests.disconnected(); deviceSettings.disconnected(); content.disconnected(); teleprompter.disconnected()
                     mossFirmware.disconnected()
+                    if (::glassesApps.isInitialized) glassesApps.disconnected()
                     otaEvidence.linkDown()
                     glassly.disconnected()
                     ota.disconnected()
@@ -668,6 +683,22 @@ internal class BridgeService : Service() {
         mirrorFeed?.stop()
         onLog("镜屏已关闭")
         dispatch(GlassesEvent.StopMirror)
+    }
+
+    /** From the Activity: while the App is not in front the lens belongs to the stock launcher. */
+    fun setForeground(value: Boolean) {
+        if (::glassly.isInitialized) glassly.setForeground(value)
+    }
+
+    /**
+     * Answer the 0x06 `type=1` asks. The reply shape is inferred, so this is a switch the user
+     * flips and then watches the device, not something to enable silently.
+     */
+    fun setAppsAnswering(value: Boolean) {
+        if (!::glassesApps.isInitialized) return
+        glassesApps.answering = value
+        onLog(if (value) "应用通道应答已开启（回 {\"type\":2}）" else "应用通道应答已关闭")
+        notifyUI()
     }
 
     /** Re-probe the Moss firmware extension on demand (settings screen / MCP). */

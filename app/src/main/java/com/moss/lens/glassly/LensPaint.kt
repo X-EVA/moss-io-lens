@@ -25,10 +25,16 @@ internal data class LensContent(
     val assistant: String = "",
     val status: String = "",
 ) {
-    /** What changes on the lens; identical signatures skip the repaint entirely. */
+    /**
+     * What changes on the lens; identical signatures skip the repaint entirely.
+     *
+     * [status] is deliberately left out: it flips between「镜屏待机」and「等待 3081 插件」whenever
+     * the plugin answers or does not, and a signature that carries it repainted the whole page on
+     * that flip — the lens blinked even though nothing the user reads had changed.
+     */
     val signature: String
         get() = listOf(showNav, showLyrics, navAction, navMeters, navRoad, lyricCur, lyricTr, lyricNext,
-            song, artist, assistant, status).joinToString("\u0001")
+            song, artist, assistant).joinToString("\u0001")
 }
 
 /**

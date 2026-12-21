@@ -41,6 +41,9 @@ internal data class CompanionState(
     val glasslyPreview: android.graphics.Bitmap? = null,
     /** Moss custom-firmware extension handshake (0xF0 0x7E): edition, version, capability bits. */
     val mossFirmware: MossFirmwareState = MossFirmwareState(),
+    /** 0x06: the on-board mini-programs the glasses announced, and whether we answered them. */
+    val glassesApps: String = "尚未上报",
+    val glassesAppsAnswering: Boolean = false,
     /** The exact 540x220 frame the lens is showing right now (HUD mode). */
     val hudPreview: android.graphics.Bitmap? = null,
     val notificationConnected: Boolean = false,
@@ -313,6 +316,8 @@ internal class AppModel(application: Application) : AndroidViewModel(application
                 glasslyStatus = s.glasslyStatus,
                 glasslyPreview = s.glasslyPreview,
                 mossFirmware = s.mossFirmware.state,
+                glassesApps = runCatching { s.glassesApps.summary() }.getOrDefault("尚未上报"),
+                glassesAppsAnswering = runCatching { s.glassesApps.answering }.getOrDefault(false),
                 hudPreview = s.hudPreview,
                 notificationConnected = s.navigation.connected,
                 phoneQuestion = s.agent.question,

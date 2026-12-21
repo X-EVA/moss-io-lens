@@ -31,6 +31,9 @@ internal class GlasslyController(
         private const val POLL_MS = 350L
         private const val KEEPALIVE_MS = 40_000L
         private const val PROBE_WAIT_MS = 6_000L
+        /** Two presents closer than this are folded into one: a page repainted faster than the
+         *  panel settles reads as flicker, not as animation. */
+        private const val MIN_PRESENT_MS = 260L
     }
 
     private val http = OkHttpClient.Builder()
@@ -61,6 +64,13 @@ internal class GlasslyController(
     private val loopId = AtomicInteger()
     /** False while the phone link is down; the loop then polls nothing and paints nothing. */
     @Volatile private var linkUp = true
+    /**
+     * True while the App is in front. When it is not, the page is closed and nothing is pushed:
+     * the stock launcher paints the same layer, and two writers on one layer is what the user
+     * sees as the lens blinking. [lastPresentAt] folds presents that land too close together.
+     */
+    @Volatile private var foreground = true
+    private var lastPresentAt = 0L
 
     var active: Boolean = false; private set
     val pageOpen get() = link.pageOpen
@@ -159,8 +169,18 @@ internal class GlasslyController(
         worker.shutdown()
     }
 
-    fun setFeatures(lyrics: Boolean, nav: Boolean) {
-        lyricsOn = lyrics
+    /**
+     * Called from the Activity's lifecycle. Leaving the foreground gives the lens back to the
+     * stock launcher instead of fighting it for the same page, and returning repaints once.
+     */
+    fun setForeground(value: Boolean) {
+        if (foreground == value) return
+        foreground = value
+        lastSig = ""
+        log(if (value) "Glassly 回到前台，重新接管画面" else "Glassly 转入后台，让出画面")
+    }
+
+    fun setFeatures(lyrics: Boolean, nav: Boolean) {        lyricsOn = lyrics
         navOn = nav
         lastSig = ""
         log("Glassly 内容切换：歌词=$lyrics 导航=$nav")
@@ -233,6 +253,13 @@ internal class GlasslyController(
             // directions for glasses that are not listening, and the first frame back would be
             // for a connection whose page no longer exists.
             if (!linkUp) { Thread.sleep(POLL_MS); continue }
+            if (!foreground) {
+                // Background: hand the page back and touch nothing. The stock launcher owns the
+                // layer while we are not in front, and re-opening under it is what made it blink.
+                if (link.pageOpen) runCatching { link.closePage() }
+                Thread.sleep(POLL_MS)
+                continue
+            }
             try {
                 if (adoptLink()) {
                     // Another connection: the old page and IDENT are gone; ask at once.
@@ -260,7 +287,8 @@ internal class GlasslyController(
                 // stop() may have landed while fetch() was in flight: a late frame must not
                 // reopen the page the user just switched off.
                 if (!running || loopId.get() != id) break
-                if (content.signature != lastSig) {
+                if (content.signature != lastSig &&
+                    System.currentTimeMillis() - lastPresentAt >= MIN_PRESENT_MS) {
                     val canvas = painter.draw(content)
                     val bitmap = painter.preview(canvas)
                     lastCanvas = canvas
@@ -269,6 +297,7 @@ internal class GlasslyController(
                         throw error
                     }
                     lastSig = content.signature
+                    lastPresentAt = System.currentTimeMillis()
                     failures = 0
                     main.post { preview(bitmap) }
                     report(
