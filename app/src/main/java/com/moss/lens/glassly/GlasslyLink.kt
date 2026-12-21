@@ -68,7 +68,6 @@ internal class GlasslyLink(
     private var frameId = 0
     private var resetNext = true
     private var deflater: GlasslyDeflater? = null
-    private var closed = false
 
     var presents = 0; private set
     var keyframes = 0; private set
@@ -107,11 +106,20 @@ internal class GlasslyLink(
         resetNext = true
     }
 
+    /**
+     * Ends the session: the zlib context, the page state and what these glasses said about
+     * themselves are dropped. The link itself stays usable and the next [query] starts a new
+     * session. The controller keeps one link for the life of the service and calls this every
+     * time the mirror is switched off or the phone link is lost, so it must not be a one-way door.
+     */
     fun close() {
-        closed = true
         deflater?.end()
         deflater = null
-        synchronized(lock) { lock.notifyAll() }
+        ident = null
+        pageOpen = false
+        shown = null
+        resetNext = true
+        drain()
     }
 
     // ---- operations ---------------------------------------------------------
@@ -124,6 +132,7 @@ internal class GlasslyLink(
         val found = reply?.ident
         if (found != null) {
             ident = found
+            deflater?.end()
             deflater = if (found.acceptsZlib) GlasslyDeflater() else null
             resetNext = true
         }
@@ -279,7 +288,6 @@ internal class GlasslyLink(
     }
 
     private fun sendPacket(payload: ByteArray, rewrite: ((ByteArray, Int) -> ByteArray)? = null): Int {
-        if (closed) throw IllegalStateException("链路已关闭")
         val outcome = Object()
         var result: Result<Int>? = null
         transport.send(payload, rewrite) { r ->

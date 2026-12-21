@@ -29,6 +29,7 @@ internal class GlasslyController(
         private const val STALE_MS = 6_000L
         private const val POLL_MS = 350L
         private const val KEEPALIVE_MS = 40_000L
+        private const val PROBE_WAIT_MS = 6_000L
     }
 
     private val http = OkHttpClient.Builder()
@@ -43,6 +44,10 @@ internal class GlasslyController(
     @Volatile private var assistant = ""
     @Volatile private var lastSig = ""
     @Volatile private var lastStatus = ""
+    /** The phone link was lost: whatever the link remembers belongs to the old connection. */
+    @Volatile private var sessionStale = false
+    /** The loop's IDENT queries that have ended, answered or not. Written by the loop only. */
+    @Volatile private var queryRounds = 0
 
     var active: Boolean = false; private set
     val pageOpen get() = link.pageOpen
@@ -73,12 +78,31 @@ internal class GlasslyController(
         if (!running) return
         running = false
         active = false
-        worker.execute {
-            runCatching { link.closePage() }
-            runCatching { link.close() }
+        runCatching {
+            worker.execute {
+                runCatching { link.closePage() }
+                // Ends this session only; the link serves the next start() and the firmware probe.
+                runCatching { link.close() }
+            }
         }
         main.post { preview(null); status("镜屏已关闭") }
         log("Glassly 镜屏已停止")
+    }
+
+    /**
+     * The phone link to the glasses was lost. The page, the zlib context and the IDENT the link
+     * holds are those of the old connection (the glasses may come back rebooted, reflashed, or be
+     * another pair), so the loop drops them and asks again before it paints.
+     */
+    fun disconnected() {
+        sessionStale = true
+    }
+
+    /** Service teardown: the loop ends at its next turn and the worker takes no more work. */
+    fun close() {
+        running = false
+        active = false
+        worker.shutdown()
     }
 
     fun setFeatures(lyrics: Boolean, nav: Boolean) {
@@ -100,15 +124,31 @@ internal class GlasslyController(
 
     /**
      * The glasses' Glassly IDENT without starting the page loop, for the firmware page.
-     * While the mirror runs the cached value is returned; otherwise one QUERY goes out.
+     * While the mirror runs, the loop owns the link and its answer is used: after a lost phone
+     * link this waits for the loop's fresh QUERY instead of returning what the previous
+     * connection said. Otherwise one QUERY goes out here.
      * A QUERY is read-only and idempotent, and a late IDENT left in the link inbox is
      * discarded by the next [GlasslyLink.query] drain, so this never disturbs the mirror.
      * Blocking — call it off the main thread.
      */
     fun probeIdent(): GlasslyWire.Ident? {
-        if (running) return link.ident
+        if (running) {
+            // An IDENT the loop got on this connection is the answer.
+            if (!sessionStale) link.ident?.let { return it }
+            // Otherwise wait for its next QUERY to end, answered or not: neither the previous
+            // connection's glasses nor "no Glassly" a moment before the answer arrives is right.
+            val round = queryRounds
+            val deadline = System.currentTimeMillis() + PROBE_WAIT_MS
+            while (running && (sessionStale || queryRounds == round) && System.currentTimeMillis() < deadline) {
+                try { Thread.sleep(100) } catch (_: InterruptedException) { return null }
+            }
+            return if (sessionStale) null else link.ident
+        }
         return runCatching {
-            worker.submit(java.util.concurrent.Callable { link.query() }).get(6, TimeUnit.SECONDS)
+            worker.submit(java.util.concurrent.Callable {
+                if (sessionStale) { sessionStale = false; link.close() }
+                link.query()
+            }).get(PROBE_WAIT_MS, TimeUnit.MILLISECONDS)
         }.getOrNull()
     }
 
@@ -128,10 +168,19 @@ internal class GlasslyController(
         while (running) {
             val now = System.currentTimeMillis()
             try {
+                if (sessionStale) {
+                    // New connection: forget the old page and IDENT, and ask at once.
+                    sessionStale = false
+                    link.close()
+                    lastSig = ""
+                    failures = 0
+                    nextAttempt = 0L
+                }
                 if (!link.pageOpen) {
                     if (now >= nextAttempt) {
                         report("打开页面…")
-                        link.query() ?: throw IllegalStateException("眼镜未应答 IDENT")
+                        val found = try { link.query() } finally { queryRounds++ }
+                        found ?: throw IllegalStateException("眼镜未应答 IDENT")
                         link.openPage()
                         link.onGesture = { gesture -> log("镜屏手势：${gesture.label}") }
                         lastKeepalive = System.currentTimeMillis()

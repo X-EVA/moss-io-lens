@@ -368,6 +368,7 @@ internal class BridgeService : Service() {
                     conversations.stop(); voiceTransport.disconnected(); voiceAudio.stop()
                     requests.disconnected(); deviceSettings.disconnected(); content.disconnected(); teleprompter.disconnected()
                     mossFirmware.disconnected()
+                    glassly.disconnected()
                     ota.disconnected()
                 }
                 if (previous.link.phase != LinkPhase.FULL && state.link.phase == LinkPhase.FULL) {
@@ -1709,6 +1710,9 @@ internal class BridgeService : Service() {
         navigation.observers.remove(navigationObserver)
         agent.close(); codex.close(); conversations.close(); agentServer.close(); recordSync.close(); requests.close(); content.close(); display.reset(); audio.close(); voiceAudio.close(); supervisor.close()
         if (::mossFirmware.isInitialized) mossFirmware.close()
+        // The mirror loop is a thread of its own: without this it keeps polling 3081 and
+        // holding the service after onDestroy.
+        if (::glassly.isInitialized) glassly.close()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
