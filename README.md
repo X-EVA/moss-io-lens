@@ -6,7 +6,7 @@
 
 > 同名的 [OpenRayneo](https://github.com/Tobi1chi/OpenRayneo) 仓库是**另一件东西**——macOS 蓝牙桥（Swift），不是本工程的安卓底座，代码也不相通。
 >
-> 当前版本 `2.0.1-moss`（versionCode 51）。Debug 包名 `com.moss.lens.debug`。**2.0 换了包名**：与 1.x 老包 `com.openrayneo.android.lens` 并存、互不覆盖，但数据不互通——装 2.0 等于全新安装，建议先卸载 1.x（两者同时开后台常驻会抢同一个 MCP 端口）。
+> 当前版本 `2.0.2-moss`（versionCode 52）。Debug 包名 `com.moss.lens.debug`。**2.0 换了包名**：与 1.x 老包 `com.openrayneo.android.lens` 并存、互不覆盖，但数据不互通——装 2.0 等于全新安装，建议先卸载 1.x（两者同时开后台常驻会抢同一个 MCP 端口）。
 >
 > ⚠️ **动手前先读 [风险声明](#风险声明)**：仓库与 APK 里都带着自建固件包（原厂 1.0.8.13 + Moss 扩展），**一次真机都没刷过**；刷机可能变砖且掉保修，录音转写需自行合规。
 
@@ -18,18 +18,18 @@
 
 | 项 | 值 |
 | --- | --- |
-| 文件 | `moss-2.0.1-moss.apk`（约 101.8 MiB，含内置固件包） |
-| 版本 | `2.0.1-moss`（versionCode 51） |
+| 文件 | `moss-2.0.2-moss.apk`（约 101.8 MiB，含内置固件包） |
+| 版本 | `2.0.2-moss`（versionCode 52） |
 | 包名 | `com.moss.lens.debug`（2.0 新包名；1.x 为 `com.openrayneo.android.lens`） |
 | 最低系统 | Android 12（compileSdk 36） |
 | 架构 | arm64-v8a |
-| SHA-256 | `84f87d52165e7e2ce1efe2e4ec463407669175dc896cc0c17b425314814203b4` |
+| SHA-256 | `3a035398a6836cc3a482072758b4965ccb340f363246157bc3fc1b8e20e66c7d` |
 
 ```bash
 # 校验
-sha256sum moss-2.0.1-moss.apk
+sha256sum moss-2.0.2-moss.apk
 # 安装（手机开 USB 调试）
-adb install -r moss-2.0.1-moss.apk
+adb install -r moss-2.0.2-moss.apk
 ```
 
 三点必须说清楚：
@@ -210,6 +210,37 @@ lint 0 Error / 82 Warning / 5 Hint，与基线一致。
 r111 台架实测样本（182 B）：`entry 0x1978e478`、`regRc 0`、`sendRc 0`、
 `dsp frames 0 / clock 6912 / sent 4 / taken 4 / asked 0 / user 20 / level 19`。
 **真机仍未验证**——DIAG 的解析结果只在台架与单测里核对过。
+
+### 2.0.2：合并 PR #2 的独立审查修复
+
+2.0.1 发布后收到一份独立审查（[PR #2](https://github.com/X-EVA/moss-io-lens/pull/2)，23 文件 / +1282 −110 / 8 提交），
+2.0.2 原样合入。审查只修**能在 JVM 上复现或能用单测钉住**的问题，其余只列不改。
+
+| # | 问题 | 后果 | 修法 |
+| --- | --- | --- | --- |
+| 1 | `GlasslyLink.close()` 置了一个只进不出的 `closed` 标记 | 镜屏关一次就再也开不了，固件页的身份探测跟着失效，直到服务重启 | `close()` 只结束当前会话；IDENT 带连接序号，只认当前这条连接上问到的 |
+| 2 | **「完成」没有证据** | 内置包与原厂同为 1.0.8.13，眼镜一个字节都没要、直接报「开始安装」，重连后回报同一版本号，App 显示 `completed` | 同版本且没有一段数据成功写出 → `failed`；`completed` 后另给结论 `proof`：内置包必须以 `GLASSLYCFW-IO/111` 应答才算 `confirmed`，没应答是 `contradicted`，还没问到是 `pending`；结论绑定到**刷的那副眼镜** |
+| 3 | 装的时间一长就报「安装结果未知」 | 升级会话等重启 240 秒，自动重连三次（约一分钟）后就不再找眼镜 | type9 时定 15 分钟截止时刻，升级会话与自动重连共用；链路抖动不续期；取消升级同时撤销延长 |
+| 4 | 外部 Agent 可绕过手机上的风险确认直接推固件 | 拿到 MCP 令牌就能调 `firmware_push`，固件页「读风险、打勾」全被跳过 | 外部推送须先在固件页对**同一个包**点「允许外部推送一次」（绑 SHA-256、10 分钟、用一次或断开即失效）；`toolbox_*` 在入口拒绝。App 自己的推送不受影响 |
+| 5 | `LocalAsr.finish()` 多减一次计数 | 还在解码的最后一句被当成已结束丢掉 | 修计数；`ConversationController` 里原有的「收尾两次」一并加判断 |
+| 6 | 固件准备共用缓存目录 | 服务重建时旧的解压可能写进新会话已校验的文件 | 每次准备用独立缓存目录 |
+| 7 | `MossFirmware` 探测 | 旧连接的探测结果写给新连接；`busy` 会卡死 | 按连接区分；`busy` 不再卡死 |
+| 8 | 固件页 | 换包后仍显示上一个包的结论；`1.0.8.130` 被当成 `1.0.8.13`；确认框不能滚动 | 按完整版本号比较、换包清结论、确认框可滚动 |
+
+**独立复核**（在未修改的 `9de136e` 上跑 PR 的新测试）：`GlasslyLinkTest` 3 个用例中 **2 个失败**
+（`aClosedLinkServesTheNextSession`、`closingASessionForgetsWhatTheLastGlassesSaid`）——
+镜屏关闭后无法再开是真实缺陷，不是恒真测试。
+
+验证：182 单测 0 失败（基线 159，新增 23 项）；lint 0 Error / 82 Warning / 5 Hint。
+
+**仍然没有解决、需要知悉的**（PR 原文照录）：
+
+- type9 之后、真正重启之前的一次链路抖动：眼镜不回报启动次数，手机分不出抖动和重启，会话会提前结束。要根治需要固件侧给一个启动计数。
+- 跨版本刷入（眼镜不在 1.0.8.13 上）：安装器要做分区迁移，这条路径没有任何台架或真机证据，现在只在确认框里提示。
+- `FakeGlasses` 与 App 共用同一个 `ProtocolCodec`：编解码若两边一起错，模拟测试发现不了。
+- `BridgeService` / `ConnectionSupervisor` / `GlasslyController` 的接线依赖 Android 类，仓库没有 Robolectric，只有走查。
+- `OtaController.cancel()` 不通知眼镜，眼镜可能停在传输页。
+- **真机安装、真机启动、长期稳定性：都没有验证。**
 
 ## 构建
 
