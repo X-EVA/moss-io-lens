@@ -35,9 +35,21 @@ import java.io.RandomAccessFile
  * - **type3 的 `OtaSize` 是 zip 文件字节数**（文件夹打包才是解压总和）。
  * - **type9 只是"开始安装"，不是成功**；要等重启后 type1 回报 `OsVersion` 且
  *   `OtaValidationConfirmed=true` 才算完成。
- * - 固件对相同 MD5 的资源会 keep 不传（`FILES resource plan: keep=…`），所以同版本重刷时它可能
- *   一个分片都不请求，直接进安装。
+ * - 固件对相同 MD5 的资源会 keep 不传（`FILES resource plan: keep=…`），所以它可能只索取一部分
+ *   文件；眼镜里已经是同一份内容时，可能一个分片都不请求就进安装。
+ * - **版本号能证明的东西有限**：刷前刷后版本号相同时（原厂 1.0.8.13 → 基于 1.0.8.13 的自建包就是
+ *   这种情况），type1 分不出新旧固件，只说明眼镜重启并通过了校验。这时 [status] 里 `sameVersion`
+ *   为 true，由 [OtaOutcome] 结合 Glassly 身份给结论；如果这次连一个字节都没被索取，手机手里就
+ *   没有任何证据表明写入发生过，会话不报 completed（lens-native 的 FlashController 同样把
+ *   「传了 0 字节」判为「什么都没装」）。
  */
+/**
+ * 眼镜开始安装（type9）后，等它重启回来的最长时间。安装器要擦写 NOR 和 NAND，耗时取决于有多少文件
+ * 要重写；参考实现（lens-native 的 FlashController）同样等 15 分钟。连接层的自动重连用同一个窗口
+ * （[ConnectionSupervisor.expectAbsence]），否则它在约一分钟后就不再找眼镜，这里却还在等。
+ */
+internal const val OTA_REBOOT_WAIT_MS = 15 * 60_000L
+
 internal class OtaController(
     private val cacheDir: File,
     private val logFile: File?,
@@ -45,6 +57,8 @@ internal class OtaController(
     private val logSink: (String) -> Unit,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main.immediate),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** 会话以 completed 结束时调用一次：让外面趁眼镜刚回来，重新问它现在跑的是什么。 */
+    private val onCompleted: () -> Unit = {},
 ) {
     // 会话状态只在主线程修改。取消不能立即打断文件 IO，串行使用同一缓存目录。
     private val preparationLock = Mutex()
@@ -87,6 +101,9 @@ internal class OtaController(
         private set
     /** 眼镜当前版本，preflight type1 回报的原样字符串。 */
     @Volatile var currentVersion = ""
+        private set
+    /** 刷之前眼镜回报的版本（原样字符串）。安装后 [currentVersion] 会被新的回报覆盖，这个不会。 */
+    @Volatile var previousVersion = ""
         private set
     @Volatile var detail = ""
         private set
@@ -139,6 +156,7 @@ internal class OtaController(
         totalBytes = 0
         detail = ""
         currentVersion = ""
+        previousVersion = ""
         stage = "preparing"
         running = true
         awaitType = 0
@@ -204,16 +222,21 @@ internal class OtaController(
         armWatchdog(type, 15)
     }
 
-    private fun armWatchdog(type: Int, seconds: Int) {
+    private fun armWatchdog(type: Int, seconds: Int) = armWatchdogMs(type, seconds * 1000L)
+
+    private fun armWatchdogMs(type: Int, millis: Long) {
         watchdog?.cancel()
         if (!running) return
         watchdog = scope.launch {
-            delay(seconds * 1000L)
+            delay(millis)
             if (running && awaitType == type) {
-                fail(if (installSeen) "未收到重启后的版本确认，安装结果未知，请重连核对" else "等眼镜应答 type=$type 超时（${seconds}s）")
+                fail(if (installSeen) "未收到重启后的版本确认，安装结果未知，请重连核对" else "等眼镜应答 type=$type 超时（${millis / 1000}s）")
             }
         }
     }
+
+    /** 已收到 type9，正在等眼镜装完重启后连回来。连接层据此决定要不要一直找它。 */
+    val awaitingReboot: Boolean get() = running && installSeen && stage == "installing"
 
     fun disconnected() {
         if (!running || dryRun) return
@@ -226,7 +249,7 @@ internal class OtaController(
         verify?.cancel()
         awaitType = 0
         stage = "installing"
-        armWatchdog(0, 240)
+        armWatchdogMs(0, OTA_REBOOT_WAIT_MS)
     }
 
     fun connected(address: String?) {
@@ -254,9 +277,20 @@ internal class OtaController(
             fail("重启后版本不符：眼镜为 $currentVersion，目标为 $version")
             return
         }
+        if (sameVersion && sentBytes == 0L) {
+            // 版本号和刷前一样，这次会话又没有任何数据被索取：手机手里没有一条能说明写入发生过的证据。
+            fail("眼镜没有索取任何数据就报告开始安装，重启后版本号也与刷前相同（$currentVersion）：没有证据表明固件被写入。" +
+                "如果眼镜里本来就是同一份固件，这是正常的（没有需要写的内容）")
+            return
+        }
         finish("completed")
-        log("眼镜已确认系统版本 $currentVersion")
+        runCatching { onCompleted() }
+        log(if (sameVersion) "眼镜已确认系统版本 $currentVersion（与刷前相同，版本号本身不能证明新固件已生效）"
+            else "眼镜已确认系统版本 $currentVersion（刷前为 $previousVersion）")
     }
+
+    /** 刷前眼镜就是目标版本号：重启后的版本回报分不出新旧固件。 */
+    private val sameVersion: Boolean get() = previousVersion.isNotBlank() && bare(previousVersion) == version
 
     /** 由 BridgeService 在 SPP 收到 0x09 帧时调用。 */
     fun receive(frame: ProtocolCodec.Frame) {
@@ -286,7 +320,7 @@ internal class OtaController(
                 log("眼镜已开始安装，等它重启后回报版本")
                 // 同版本重刷时，旧系统也会回报相同版本。必须等断线重连。
                 awaitType = 0
-                armWatchdog(0, 240)
+                armWatchdogMs(0, OTA_REBOOT_WAIT_MS)
             }
             10 -> fail("固件侧报错 errcode=${json?.optString("errcode")}", notifyDevice = false)
             11 -> if (awaitType == 11) onPreflightIdle(json)
@@ -301,6 +335,7 @@ internal class OtaController(
         val state = json.optString("OtaValidationState")
         val confirmed = !json.has("OtaValidationConfirmed") || json.optBoolean("OtaValidationConfirmed")
         currentVersion = json.optString("OsVersion")
+        previousVersion = currentVersion
         val types = json.optJSONArray("PackageTypes")?.let { a ->
             (0 until a.length()).map { a.optString(it) }
         }.orEmpty()
@@ -407,6 +442,7 @@ internal class OtaController(
     fun status(): JSONObject = JSONObject()
         .put("running", running).put("stage", stage).put("progress", progress)
         .put("version", version).put("currentVersion", currentVersion)
+        .put("previousVersion", previousVersion).put("sameVersion", sameVersion)
         .put("detail", detail).put("error", error ?: "")
         .put("sent", sentBytes).put("total", totalBytes).put("zip", archiveBytes)
         .put("awaitType", awaitType).put("archive", archivePath).put("sha256", archiveSha256 ?: "")

@@ -14,7 +14,7 @@
 | `weather_pin` | 把某个城市设为天气城市并推到眼镜首页：取数、缓存、开启自动刷新（需要眼镜完整连接） | `city`* | FULL |
 | `weather_push` | 把已缓存的天气卡重推到眼镜首页（需要眼镜完整连接） | `` | FULL |
 | `firmware_push` | 推送固件。默认读取应用外部目录下的 firmware.zip。内置包自动识别版本，其他包需提供 version。可传预检返回的 sha256 锁定包内容 | `path` `version` `sha256` `manifest_field` `slice_mode` `package_type` | FULL |
-| `firmware_status` | 查询进度。installing 表示等待重启，verifying 表示重连后核对版本，completed 表示系统版本和校验状态已确认 | `` | — |
+| `firmware_status` | 查询进度。installing 表示等待重启（最长 15 分钟），verifying 表示重连后核对版本，completed 表示系统版本和校验状态已确认。completed 不等于新固件已生效：`sameVersion=true` 时版本号证明不了什么，以 `proof`（confirmed / contradicted / pending / version_only / unproven）和 `outcome` 为准 | `` | — |
 | `firmware_version` | 向眼镜查当前固件版本（0x09 type1），返回 OsVersion、应用版本与 Moss 扩展状态 | `` | FULL |
 | `moss_firmware` | 检测 Moss 固件扩展（0xF0 0x7E）：返回自定义版本、协议版本与能力位；需眼镜完整连接 | `` | FULL |
 | `firmware_cancel` | 停止本地会话。进入安装后仅停止等待确认，无法取消眼镜上的安装 | `` | — |

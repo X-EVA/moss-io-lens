@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+package com.moss.lens
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+/**
+ * What the phone may claim once the glasses are back after type 9.
+ *
+ * The version report is the only thing the stock update channel offers, and it cannot tell a new
+ * install from the old system when both carry the same version number — which is the normal case
+ * for the bundled package (stock 1.0.8.13 → Glassly on 1.0.8.13). These tests pin down what is
+ * said in the cases where the version alone proves nothing.
+ */
+class OtaEvidenceTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val bundled = File("src/main/assets", BuiltinFirmware.ASSET)
+    private val inbox = ArrayDeque<ProtocolCodec.Frame>()
+    private lateinit var ota: OtaController
+
+    private fun use(glasses: FakeGlasses): OtaController {
+        ota = OtaController(
+            temp.root, null,
+            { bytes, done ->
+                glasses.feed(bytes).forEach { inbox.addLast(ProtocolCodec.StreamDecoder().append(it).single()) }
+                done(Result.success(Unit))
+            },
+            {},
+            CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined,
+        )
+        return ota
+    }
+
+    @After fun close() { if (::ota.isInitialized) ota.close() }
+
+    private fun pump() {
+        var guard = 0
+        while (inbox.isNotEmpty()) {
+            ota.receive(inbox.removeFirst())
+            check(++guard <= 200_000) { "协议对端没有收敛，App 停在 ${ota.stage}" }
+        }
+    }
+
+    private fun flashAndReturn(glasses: FakeGlasses): OtaController {
+        val ota = use(glasses)
+        assertTrue(ota.start(bundled, BuiltinFirmware.VERSION, deviceAddress = "A"))
+        pump()
+        assertEquals("installing", ota.stage)
+        ota.disconnected()
+        glasses.reboot()
+        ota.connected("A")
+        pump()
+        return ota
+    }
+
+    @Test fun anInstallSignalWithNoByteServedIsNotASuccessfulFlash() {
+        // The glasses answered type 9 without asking for a single slice, came back and report the
+        // version they had before. Nothing shows that anything was written.
+        val ota = flashAndReturn(FakeGlasses(osVersion = "Strix OS ${BuiltinFirmware.VERSION}", keepEverything = true))
+        assertEquals(0L, ota.status().getLong("sent"))
+        assertEquals("failed", ota.stage)
+        assertTrue(ota.error!!.contains("没有索取"))
+        assertFalse(ota.running)
+    }
+
+    @Test fun aSameVersionFlashSaysThatTheVersionProvesNothing() {
+        val ota = flashAndReturn(FakeGlasses(osVersion = "Strix OS ${BuiltinFirmware.VERSION}"))
+        assertEquals("completed", ota.stage)
+        val status = ota.status()
+        assertEquals("Strix OS ${BuiltinFirmware.VERSION}", status.getString("previousVersion"))
+        assertTrue(status.getBoolean("sameVersion"))
+        assertNull(ota.error)
+    }
+
+    @Test fun aVersionChangeIsEvidenceOfTheInstall() {
+        val ota = flashAndReturn(FakeGlasses(osVersion = "Strix OS 1.0.7.22"))
+        assertEquals("completed", ota.stage)
+        val status = ota.status()
+        assertEquals("Strix OS 1.0.7.22", status.getString("previousVersion"))
+        assertFalse(status.getBoolean("sameVersion"))
+    }
+
+    @Test fun theVerdictForTheBundledPackageNeedsTheGlasslyIdentity() {
+        fun verdict(stage: String, same: Boolean, moss: MossFirmwareState, sha: String = BuiltinFirmware.SHA256) =
+            checkNotNull(OtaOutcome.of(stage, same, sha, moss)) { "a completed flash has an outcome" }
+
+        val glassly = MossFirmwareState(checked = true, found = true, kind = "glassly", firmwareVersion = BuiltinFirmware.IDENT)
+        val stock = MossFirmwareState(checked = true, found = false, kind = "stock")
+        val older = glassly.copy(firmwareVersion = "GLASSLYCFW-IO/110")
+
+        // The bundled package is known to answer with its identity: that, not the version, is the proof.
+        assertEquals(OtaOutcome.Proof.CONFIRMED, verdict("completed", true, glassly).proof)
+        assertEquals(OtaOutcome.Proof.CONTRADICTED, verdict("completed", true, stock).proof)
+        assertEquals(OtaOutcome.Proof.CONTRADICTED, verdict("completed", false, stock).proof)
+        assertEquals(OtaOutcome.Proof.CONTRADICTED, verdict("completed", true, older).proof)
+        // Still asking the glasses: no verdict yet, in either direction.
+        assertEquals(OtaOutcome.Proof.PENDING, verdict("completed", true, MossFirmwareState(busy = true)).proof)
+        assertEquals(OtaOutcome.Proof.PENDING, verdict("completed", true, MossFirmwareState()).proof)
+
+        // Any other package: the version is all there is.
+        assertEquals(OtaOutcome.Proof.VERSION_ONLY, verdict("completed", false, stock, sha = "ab".repeat(32)).proof)
+        assertEquals(OtaOutcome.Proof.UNPROVEN, verdict("completed", true, stock, sha = "ab".repeat(32)).proof)
+
+        // No verdict about an install that did not finish.
+        assertNull(OtaOutcome.of("installing", true, BuiltinFirmware.SHA256, glassly))
+        assertNull(OtaOutcome.of("failed", true, BuiltinFirmware.SHA256, glassly))
+    }
+}

@@ -26,7 +26,9 @@ internal class BridgeService : Service() {
     lateinit var requests: GlassesRequests; private set
     /** 固件升级（0x09）。懒建，避免在 connection 就绪前引用它。 */
     private val ota by lazy {
-        OtaController(cacheDir, getExternalFilesDir(null)?.resolve("ota.log"), connection::sendFrame, ::onLog)
+        OtaController(cacheDir, getExternalFilesDir(null)?.resolve("ota.log"), connection::sendFrame, ::onLog,
+            // 版本确认之后再问一次身份：结论（OtaOutcome）要以这之后的应答为准。
+            onCompleted = { if (::mossFirmware.isInitialized) mossFirmware.refresh() })
     }
     lateinit var deviceSettings: GlassesDeviceSettings; private set
     lateinit var teleprompter: TeleprompterLibrary; private set
@@ -370,6 +372,9 @@ internal class BridgeService : Service() {
                     mossFirmware.disconnected()
                     glassly.disconnected()
                     ota.disconnected()
+                    // 眼镜装完固件要重启：升级会话会一直等它连回来，连接层也得一直找，
+                    // 否则三次重连（约一分钟）用完后没人再连，结果只能报「安装结果未知」。
+                    if (ota.awaitingReboot) supervisor.expectAbsence(OTA_REBOOT_WAIT_MS)
                 }
                 if (previous.link.phase != LinkPhase.FULL && state.link.phase == LinkPhase.FULL) {
                     ota.connected(connection.resolvedClassicAddress)
@@ -1012,7 +1017,7 @@ internal class BridgeService : Service() {
                 .put("manifest_field", JSONObject().put("type", "string").put("description", "清单放哪个字段：json（默认，对齐官方实现）或 data"))
                 .put("slice_mode", JSONObject().put("type", "string").put("description", "send（默认，真传）或 hold（只探测：收到分片请求就停下不发字节，用来验证固件是否已接受会话）"))
                 .put("package_type", JSONObject().put("type", "string").put("description", "files（默认，legacy 清单逐项校验）或 zip（typed 模式：整包当一个文件传，固件自己解压，可绕开 BurnMode 校验）")))
-        tool("firmware_status", "查询固件升级进度：stage（preparing/preflightSpace/transferring/installing/verifying/completed/failed）、progress、已传字节、错误")
+        tool("firmware_status", "查询固件升级进度：stage（preparing/preflightSpace/transferring/installing/verifying/completed/failed）、progress、已传字节、错误。completed 只表示重启后版本号对上了；sameVersion=true 时版本号证明不了新固件已生效，以 proof（confirmed/contradicted/pending/version_only/unproven）和 outcome 为准")
         tool("firmware_version", "向眼镜查当前固件版本（0x09 type1），返回 OsVersion、应用版本与 Moss 扩展状态")
         tool("moss_firmware", "检测 Moss 固件扩展（0xF0 0x7E）：返回自定义版本、协议版本与能力位；需眼镜完整连接")
         tool("firmware_cancel", "停止本地会话，眼镜开始安装后只能停止等待版本确认")
@@ -1119,7 +1124,7 @@ internal class BridgeService : Service() {
                 else if (!probe) completion(Result.success(ota.status().put("started", true)
                     .put("note", "已开始准备固件包，安装结果请查 firmware_status")))
             }
-            "firmware_status" -> completion(Result.success(ota.status()))
+            "firmware_status" -> completion(Result.success(firmwareStatus()))
             "firmware_version" -> {
                 if (state.link.phase != LinkPhase.FULL) {
                     completion(Result.failure(IllegalStateException("眼镜未完整连接")))
@@ -1145,6 +1150,19 @@ internal class BridgeService : Service() {
             "firmware_cancel" -> { ota.cancel(); completion(Result.success(ota.status())) }
             else -> completion(Result.failure(IllegalArgumentException("未知固件工具：$name")))
         }
+    }
+
+    /**
+     * 升级会话的状态，外加「眼镜现在到底在跑什么」。会话的 completed 只是版本号对上了；
+     * 内置包和原厂同号，结论要看重连后 Glassly 通道报的身份（[OtaOutcome]）。
+     */
+    private fun firmwareStatus(): JSONObject {
+        val status = ota.status()
+        val moss = if (::mossFirmware.isInitialized) mossFirmware.state else MossFirmwareState()
+        OtaOutcome.of(status.optString("stage"), status.optBoolean("sameVersion"), status.optString("sha256"), moss)?.let {
+            status.put("proof", it.proof.name.lowercase()).put("outcome", it.text)
+        }
+        return status
     }
 
     private fun mcpCall(name: String, args: JSONObject, completion: (Result<JSONObject>) -> Unit) {

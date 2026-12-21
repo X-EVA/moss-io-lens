@@ -251,7 +251,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             ) {
                 Text("内置 ${BuiltinFirmware.LABEL}（随 App 分发）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                 Text(
-                    "${sizeText(BuiltinFirmware.SIZE)} · SHA-256 ${BuiltinFirmware.shortSha()}… · 原厂 1.0.8.13 + Moss 扩展",
+                    "${sizeText(BuiltinFirmware.SIZE)} · SHA-256 ${BuiltinFirmware.shortSha()}… · 原厂 1.0.8.13 + Glassly r111 模块",
                     style = MaterialTheme.typography.labelSmall,
                     color = LensColors.TextFaint,
                 )
@@ -341,6 +341,19 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
             status.optString("error").takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = LensColors.Danger)
             }
+            // completed 只是版本号对上了。内置包与原厂同号，结论看重连后的 Glassly 身份。
+            status.optString("outcome").takeIf { showStatus && it.isNotBlank() }?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when (status.optString("proof")) {
+                        "confirmed" -> LensColors.Success
+                        "contradicted" -> LensColors.Danger
+                        "unproven" -> LensColors.Warning
+                        else -> LensColors.TextMuted
+                    },
+                )
+            }
             status.optString("detail").takeIf { showStatus && it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = LensColors.TextMuted)
             }
@@ -365,7 +378,7 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                 }
             }
             Text(
-                "本地预检只校验包内容。确认推送后才检查眼镜版本、电量、空间和空闲状态。安装后请保持蓝牙开启，等原眼镜重连确认系统版本。",
+                "本地预检只校验包内容。确认推送后才检查眼镜版本、电量、空间和空闲状态。安装后请保持蓝牙开启，App 会持续找这副眼镜最长 15 分钟，重连后核对版本号；内置包与原厂同为 ${BuiltinFirmware.VERSION}，还要再核对它的身份串 ${BuiltinFirmware.IDENT}。",
                 style = MaterialTheme.typography.labelSmall,
                 color = LensColors.TextFaint,
             )
@@ -390,9 +403,20 @@ internal fun FirmwareScreen(model: AppModel, onBack: () -> Unit) {
                     if (builtin) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "本次用的是 App 内置的自建包：原厂 1.0.8.13 打上 Moss 扩展，SHA-256 ${BuiltinFirmware.shortSha()}…。带包不等于安全，它同样没有真机验证。",
+                            "本次用的是 App 内置的自建包：原厂 1.0.8.13 的 nuttx_ap 加上 Glassly r111 模块，SHA-256 ${BuiltinFirmware.shortSha()}…。带包不等于安全，它同样没有真机验证。",
                             style = MaterialTheme.typography.bodySmall,
                             color = LensColors.Warning,
+                        )
+                    }
+                    // 内置包是按 1.0.8.13 的分区布局打的。眼镜不在这个版本上时，安装器还要先做一次
+                    // 分区迁移（官方升级也走它），这条路径本项目既没有台架也没有真机证据。
+                    val running = snapshot.settings.optString("firmwareVersion")
+                    if (builtin && running.isNotBlank() && !running.contains(BuiltinFirmware.VERSION)) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "眼镜当前固件是 $running，内置包基于原厂 ${BuiltinFirmware.VERSION}：跨版本刷入会连同安装器的分区迁移一起发生，这条路径本项目没有任何台架或真机证据。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LensColors.Danger,
                         )
                     }
                     Spacer(Modifier.height(8.dp))
@@ -452,9 +476,9 @@ private fun stageLabel(stage: String): String = when (stage) {
     "waitingRequest" -> "等眼镜要清单"
     "sendingVersion" -> "回版本号"
     "transferring" -> "正在传包"
-    "installing" -> "安装中，等待重启重连"
+    "installing" -> "安装中，等待重启重连（最长 15 分钟）"
     "verifying" -> "正在核对重启后的系统版本"
-    "completed" -> "系统版本已确认，扩展状态见上方"
+    "completed" -> "眼镜已重连，系统版本号已确认"
     "accepted" -> "已接收"
     "cancelled" -> "已中止"
     "failed" -> "失败"

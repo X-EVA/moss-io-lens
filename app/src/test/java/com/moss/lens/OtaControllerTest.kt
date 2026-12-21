@@ -172,11 +172,14 @@ class OtaControllerTest {
 
     @Test fun onlyConfirmedVersionAfterReconnectCompletesSameVersionFlash() {
         transfer(archive())
+        // The glasses pull the image before they install it. A same-version flash that moved
+        // nothing has no evidence at all and is covered in OtaEvidenceTest.
+        receive(7, """{"Name":"ap.bin","Start":"0","Size":"3"}""")
         receive(9)
         callbacks.last()(Result.failure(IllegalStateException("reboot")))
         receive(1, info)
         assertEquals("installing", ota.stage)
-        assertEquals(6, sent.last().type)
+        assertEquals(7, sent.last().type)
         ota.disconnected()
         ota.connected("A")
         assertEquals(1, sent.last().type)

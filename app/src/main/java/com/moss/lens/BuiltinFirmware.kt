@@ -37,6 +37,12 @@ object BuiltinFirmware {
     /** 给人看的名字。 */
     const val LABEL = "Glassly r111 自建包 1.0.8.13"
 
+    /**
+     * 这份固件在 Glassly 通道（0xF0 QUERY → IDENT）上报的身份串。包的版本号和原厂一样是
+     * [VERSION]，所以「刷进去了没有」只能靠它判断，见 [OtaOutcome]。
+     */
+    const val IDENT = "GLASSLYCFW-IO/111"
+
     fun shortSha(): String = SHA256.take(12)
 
     /** 用于来源显示和确认时绑定文件内容。只能在 IO 线程执行。 */
