@@ -24,6 +24,12 @@ internal object GlasslyWire {
     const val OPT_RESET = 0x80
 
     // Record flags.
+    // 记录 flags 是位标志，不是"左右眼枚举"。反汇编 r111 的 0x8FA554 与 0x8FA998 两处：
+    //   bit1 == 0  -> 立即走 0x8FA87A 组 9 字节 NACK
+    //   bit0 == 1  -> 逐位循环同样落进 NACK
+    // 故低两位必须为 0b10。旧常量 REC_LEFT(0x01)/REC_RIGHT(0x02)/REC_BOTH(0x03) 的语义是错的，
+    // 0x01 与 0x03 都被当场判死，这正是真机一直 NACK 的原因。
+    const val REC_VALID = 0x02
     const val REC_LEFT = 0x01
     const val REC_RIGHT = 0x02
     const val REC_BOTH = 0x03
@@ -50,7 +56,11 @@ internal object GlasslyWire {
     const val MSG_BUNDLE = 8
     const val MSG_CLEANUP = 11
     const val MSG_LENSES_DIFFER = 0x80
-    const val MAX_MESSAGE = 65_535
+    /**
+     * 一条记录能带的最大字节。台架 smoke 里被受理的记录是 4,647 B；真机上整帧 59 KB 作为
+     * 单条记录发出去，模块直接 NACK（ordinal 0）。按 4 KB 切条，量级与台架一致。
+     */
+    const val MAX_MESSAGE = 4_096
 
     fun control(ctrl: Int, arg: Int? = null, stream: Int = 0): ByteArray =
         if (arg == null) byteArrayOf(OPT_CONTROL.toByte(), stream.toByte(), ctrl.toByte())
@@ -75,6 +85,8 @@ internal object GlasslyWire {
         while (true) {
             val end = minOf(offset + maxChunk, bytes.size)
             var opt = OPT_LENS
+            // 定位 NACK：RESET 是模块进入新流的必要条件（去掉就变成沉默超时），
+            // 但与 END 落在同一包时被拒，故拆包，见 GlasslyLink 的 chunk。
             if (offset == 0 && opens) opt = opt or OPT_RESET
             if (end == bytes.size && closes) opt = opt or OPT_END
             val packet = ByteArray(2 + end - offset)
@@ -89,6 +101,19 @@ internal object GlasslyWire {
     }
 
     fun crc16(bytes: ByteArray): Int = ProtocolCodec.crc16(bytes)
+
+    /**
+     * 记录体的 CRC。反汇编 r111 的 0x8FA5AC 起：`movw r0, #0xffff` 后进 8 次移位循环，
+     * 多项式同为 0x1021，但**初值是 0xFFFF**。帧层（ProtocolCodec）用的是初值 0，两者不能混用。
+     */
+    fun recordCrc(bytes: ByteArray): Int {
+        var crc = 0xFFFF
+        for (byte in bytes) {
+            crc = crc xor ((byte.toInt() and 255) shl 8)
+            repeat(8) { crc = ((crc shl 1) xor if (crc and 0x8000 != 0) 0x1021 else 0) and 0xffff }
+        }
+        return crc
+    }
 
     // ---- replies -------------------------------------------------------------
 

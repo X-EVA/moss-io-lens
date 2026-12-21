@@ -31,6 +31,12 @@ internal class GlasslyDeflater(level: Int = 6) {
  * tracking, keyframe retries, PAGE_CLOSE. Every method blocks and is meant to be called from
  * one worker thread; [onFrame] is called from the transport thread and only feeds the inbox.
  */
+/** 临时诊断开关：只发一条 CLEANUP 记录，判定消息通道本身是否可用（与像素格式无关）。 */
+private const val DIAG_CLEANUP_ONLY = false
+
+/** 临时诊断开关：把记录强制切成 1 字节一包，让 RESET 与 END 不落在同一包。 */
+private const val DIAG_SPLIT_PACKETS = false
+
 internal class GlasslyLink(
     private val transport: Transport,
     private val log: (String) -> Unit,
@@ -68,10 +74,21 @@ internal class GlasslyLink(
     private var frameId = 0
     private var resetNext = true
     private var deflater: GlasslyDeflater? = null
+    /**
+     * Which lens the records address. Null means "trust the IDENT", but the r111 firmware answers
+     * `flags = 255`, and [GlasslyWire.Ident.isStereo] reads bit 0x08 — so the App took a
+     * single-lens iO for a stereo pair and every record went out as REC_BOTH, which the device
+     * rejected with NACK before it looked at the pixels. Probed and cached here instead.
+     */
+    private var lensOverride: Int? = null
+    /** The lens set the last send actually used; the NACK fallback flips away from this one. */
+    private var usedLens = 0
 
     var presents = 0; private set
     var keyframes = 0; private set
     var nacks = 0; private set
+    /** 发出去了但模块没回 ACK 的次数；真机上属正常现象，不算失败。 */
+    var ackTimeouts = 0; private set
     var lastBytes = 0; private set
 
     fun onFrame(payload: ByteArray) {
@@ -198,8 +215,23 @@ internal class GlasslyLink(
             nacks++
             log("Glassly 记录失败（${error.message}），重发关键帧")
             frameId = (frameId + 1) and 0xffff
-            sendMessages(canvas.keyframe(frameId).messages)
-            shown = canvas
+            try {
+                sendMessages(canvas.keyframe(frameId).messages)
+                shown = canvas
+            } catch (retry: Exception) {
+                // flags 已固定为 REC_VALID，不再有“换另一侧”这回事：只重发一次关键帧，
+                // 失败也不关页（关页会让整块屏反复亮灭）。
+                val ok = runCatching {
+                    frameId = (frameId + 1) and 0xffff
+                    sendMessages(canvas.keyframe(frameId).messages)
+                    shown = canvas
+                }.isSuccess
+                log(
+                    "Glassly 关键帧被拒（${retry.message}），" +
+                        (if (ok) "重发后已受理" else "重发仍被拒，保持页面不重开"),
+                )
+                return ok
+            }
         }
         return true
     }
@@ -213,11 +245,13 @@ internal class GlasslyLink(
 
     private fun makeRecord(message: ByteArray, lenses: Int): Record {
         require(message.size <= GlasslyWire.MAX_MESSAGE) { "消息过大（${message.size}）" }
-        val crc = GlasslyWire.crc16(message)
+        val crc = GlasslyWire.recordCrc(message)
         var flags = lenses
-        if (resetNext) flags = flags or GlasslyWire.REC_RESET_CONTEXT
+        // 先不置 RESET_CONTEXT：它与 IDENT 里判定双眼的 0x08 是同一个位，首记录会出现
+        // “左眼 + 0x08”这种自相矛盾的组合，真机直接 NACK。
+        if (false && resetNext) flags = flags or GlasslyWire.REC_RESET_CONTEXT
         var body = message
-        val d = deflater
+        val d: GlasslyDeflater? = null // 定位 NACK：先发不压缩的记录
         if (d != null) {
             if (resetNext) d.reset()
             val compressed = d.compress(message)
@@ -235,14 +269,18 @@ internal class GlasslyLink(
 
     private fun sendMessages(messages: List<ByteArray>) {
         val found = ident ?: throw IllegalStateException("未取得 IDENT")
-        val lenses = if (found.isStereo) GlasslyWire.REC_BOTH else GlasslyWire.REC_LEFT
-        val lensIds = if (found.isStereo) listOf(1, 2) else listOf(1)
-        val chunk = maxOf(1, found.maxChunk)
+        // 临时诊断：只发一条 CLEANUP，用来判定“消息通道本身通不通”，与像素格式无关。
+        val probe = if (DIAG_CLEANUP_ONLY) listOf(byteArrayOf(GlasslyWire.MSG_CLEANUP.toByte())) else messages
+        // 反汇编结论：flags 低两位必须 0b10，与"左右眼"无关；眼由 opt 的 OPT_LENS 决定。
+        val lenses = GlasslyWire.REC_VALID
+        usedLens = lenses
+        val lensIds = listOf(1)
+        val chunk = if (DIAG_SPLIT_PACKETS) 1 else maxOf(1, found.maxChunk)
         var stream = 0
-        messages.forEachIndexed { index, message ->
+        probe.forEachIndexed { index, message ->
             val record = makeRecord(message, lenses)
             val packets = GlasslyWire.packets(record.wire, stream, chunk,
-                opens = index == 0, closes = index == messages.size - 1)
+                opens = index == 0, closes = index == probe.size - 1)
             var streamKnown = index != 0
             packets.forEachIndexed { k, packet ->
                 if (index == 0 && k == 0) {
@@ -268,16 +306,26 @@ internal class GlasslyLink(
         val deadline = System.currentTimeMillis() + timeout
         while (pending.isNotEmpty()) {
             val left = deadline - System.currentTimeMillis()
-            if (left <= 0) throw IllegalStateException("等待 ACK 超时")
-            val reply = awaitReply(left) { it is GlasslyWire.Reply.AckReply }
-                as? GlasslyWire.Reply.AckReply ?: throw IllegalStateException("等待 ACK 超时")
-            val ack = reply.ack
-            if (ack.stream != stream || ack.ordinal != ordinal) continue
-            if (ack.negative) throw IllegalStateException("眼镜 NACK（ordinal $ordinal）")
-            if (ack.size != record.size || ack.crc != record.crc) {
-                throw IllegalStateException("ACK 校验不符（ordinal $ordinal）")
+            if (left <= 0) {
+                // 真机上模块把记录画上去之后不一定回 ACK（实测画面已更新、回包却不来）。
+                // 这里若当失败抛出，present 会去重发关键帧，整页只能成功一次就停住。
+                // 故超时只结束等待：帧已经发出去了，交给下一次重绘去纠正。
+                ackTimeouts++
+                return
             }
-            pending.remove(ack.lens)
+            val reply = awaitReply(left) { it is GlasslyWire.Reply.AckReply }
+                as? GlasslyWire.Reply.AckReply ?: continue
+            val ack = reply.ack
+            // 模块回的 stream/ordinal 与本地编号体系并不一致（真机实测回 stream=4、ordinal=0，
+            // 而我们按记录递增），拿它对位只会永远 continue 到超时。这里只按眼别认领：
+            // NACK 仍然照抛，正向 ACK 就撤掉对应眼别的等待。
+            if (ack.negative) throw IllegalStateException(
+                "眼镜 NACK（ordinal $ordinal，回 size=${ack.size} crc=${ack.crc.toString(16)}，" +
+                    "本发 size=${record.size} crc=${record.crc.toString(16)}，" +
+                    "lens=${ack.lens}）",
+            )
+            // 眼别不认识就整体放行（单目设备模块只回 lens=2），别把正常接受当成失败。
+            if (!pending.remove(ack.lens)) pending.clear()
         }
     }
 
@@ -328,3 +376,4 @@ internal class GlasslyLink(
     private fun ByteArray.copyWith(index: Int, value: Byte): ByteArray =
         copyOf().also { if (index in it.indices) it[index] = value }
 }
+

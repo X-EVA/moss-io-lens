@@ -167,7 +167,20 @@ internal class BridgeService : Service() {
                 step("语音") { voiceTransport.receive(frame) }
                 step("显示") { display.receive(frame, source) }
                 if (frame.protocol == GlasslyWire.BUSINESS) {
-                    step("0xF0") { if (!mossFirmware.receive(frame.payload)) glassly.receive(frame.payload) }
+                    step("0xF0") {
+                        // 排障用：模块回包的原始字节。只留前若干条，正常运行时不再刷日志。
+                        if (rxTraced < RX_TRACE_LIMIT) {
+                            rxTraced++
+                            onLog(
+                                "GLASSLY rx kind=0x%02x len=%d hex=%s".format(
+                                    frame.payload.firstOrNull()?.toInt()?.and(0xff) ?: -1,
+                                    frame.payload.size,
+                                    frame.payload.take(12).joinToString("") { "%02x".format(it) },
+                                ),
+                            )
+                        }
+                        if (!mossFirmware.receive(frame.payload)) glassly.receive(frame.payload)
+                    }
                 }
                 // 0x09 只用于固件升级。
                 if (frame.protocol == 0x09) step("固件升级") { ota.receive(frame) }
@@ -193,7 +206,7 @@ internal class BridgeService : Service() {
         )
         glassly.onDiag { diag ->
             glasslyDiag = diag
-            onLog("GLASSLY diag len=${diag.length} source=${diag.source} entry=0x%08x ui=${diag.uiModule} reg=${diag.regRc} send=${diag.sendRc}".format(diag.entry))
+            onLog("GLASSLY diag len=${diag.length} source=${diag.source} entry=0x%08x ui=${diag.uiModule} reg=${diag.regRc} send=${diag.sendRc} arena=${diag.arena} free=${diag.free} largest=${diag.largest} inuse=${diag.inuse} store=${diag.storeKiB}K".format(diag.entry))
             notifyUI()
         }
         mossFirmware = MossFirmware(
@@ -312,6 +325,9 @@ internal class BridgeService : Service() {
     companion object {
         private const val ACTION_ENSURE = "ENSURE"
         private const val ACTION_STOP = "STOP"
+
+        /** 每次连接最多记这么多条 0xF0 回包原文，够定位协议问题又不至于刷爆日志。 */
+        private const val RX_TRACE_LIMIT = 40
 
         fun ensureRunning(context: android.content.Context) {
             val intent = Intent(context, BridgeService::class.java).setAction(ACTION_ENSURE)
@@ -1851,10 +1867,24 @@ internal class BridgeService : Service() {
             .take(1_200)
     }.getOrDefault("")
 
+    private val logFileLock = Any()
+
+    /** 0xF0 回包原始字节的排障计数，见 RX_TRACE_LIMIT。 */
+    private var rxTraced = 0
+
     private fun onLog(text: String) {
         android.util.Log.i("Moss", text)
         logs.addLast("${LocalTime.now().withNano(0)} $text")
         while (logs.size > 80) logs.removeFirst()
+        // 真机上这家厂商的 logcat 拿不到本应用输出，没有落盘日志就只能盲调。
+        runCatching {
+            val dir = getExternalFilesDir(null) ?: filesDir
+            val file = java.io.File(dir, "moss.log")
+            synchronized(logFileLock) {
+                if (file.length() > 3_000_000L) file.writeText("")
+                file.appendText("${System.currentTimeMillis() % 10_000_000} $text\n")
+            }
+        }
         if (!dispatching) notifyUI()
     }
 
@@ -1924,3 +1954,4 @@ internal class BridgeService : Service() {
         super.onDestroy()
     }
 }
+

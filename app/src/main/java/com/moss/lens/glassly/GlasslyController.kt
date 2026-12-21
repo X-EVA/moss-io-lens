@@ -315,8 +315,8 @@ internal class GlasslyController(
                 failures++
                 report("镜屏异常：${error.message ?: error.javaClass.simpleName}")
                 link.invalidate()
-                runCatching { link.closePage() }
-                // backoff: 1s, 2s, 4s, capped 10s — keeps a dead link from spinning
+                // 不关页：页面开关本身就是一次亮灭。只有“页面未打开”才需要重开，那是下一轮
+                // 开头的分支在做的事；在这里关页只会把一次推帧失败放大成一次闪烁。
                 nextAttempt = System.currentTimeMillis() + minOf(10_000L, 1_000L shl minOf(failures, 4))
                 Thread.sleep(500)
             }

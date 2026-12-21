@@ -78,12 +78,33 @@ class GlasslyWireTest {
     fun fullMessageRoundTripsThroughFirmwareDecoder() {
         val canvas = LensCanvas(540, 220)
         for (y in 0 until 220) for (x in 0 until 540) canvas.set(x, y, ((x / 4 + y / 2) % 16))
-        val message = canvas.keyframe(0).messages.single()
-        assertEquals(GlasslyWire.MSG_RASTER_FULL.toByte(), message[0])
-        val decoded = rleDecode(message.copyOfRange(1, message.size), 540 * 220)
+        // MAX_MESSAGE 是 4 KB，整帧 540x220 的 RLE 远超它，keyframe 必然切成多段 box。
+        // 所以这里按每段的头逐段解回画布，最后整幅比对——顺带验证切分没有丢像素。
+        val plan = canvas.keyframe(0)
+        val got = ByteArray(540 * 220)
+        plan.messages.forEach { message ->
+            assertTrue(
+                "单条消息不得超过 MAX_MESSAGE，实际 ${message.size}",
+                message.size <= GlasslyWire.MAX_MESSAGE,
+            )
+            when (message[0].toInt() and 0xff) {
+                GlasslyWire.MSG_RASTER_FULL -> {
+                    rleDecode(message.copyOfRange(1, message.size), 540 * 220).copyInto(got)
+                }
+                GlasslyWire.MSG_RASTER_BOX -> {
+                    val x = (message[1].toInt() and 0xff) * 4
+                    val y = (message[2].toInt() and 0xff) * 2
+                    val w = (message[3].toInt() and 0xff) * 4
+                    val h = (message[4].toInt() and 0xff) * 2
+                    val seg = rleDecode(message.copyOfRange(7, message.size), w * h)
+                    for (yy in 0 until h) for (xx in 0 until w) got[(y + yy) * 540 + (x + xx)] = seg[yy * w + xx]
+                }
+                else -> throw AssertionError("未知的光栅消息类型 ${message[0]}")
+            }
+        }
         for (y in 0 until 220) for (x in 0 until 540) {
             val want = ((x / 4 + y / 2) % 16).toByte()
-            assertEquals("pixel $x,$y", want, decoded[y * 540 + x])
+            assertEquals("pixel $x,$y", want, got[y * 540 + x])
         }
     }
 
@@ -341,6 +362,47 @@ class GlasslyWireTest {
     fun diagShorterThanTheHeaderIsNotADiag() {
         val short = GlasslyWire.parse(diagPayload(20))
         assertTrue("a 20-byte DIAG must not parse as one, got $short", short !is GlasslyWire.Reply.DiagReply)
+    }
+
+    /**
+     * 真机 r111 的接收侧把记录 flags 当位标志看：bit0 必须为 0（为 1 直接 NACK），
+     * bit1 必须为 1（为 0 直接 NACK）。也就是低两位只能是 0b10。
+     * 依据 nuttx_ap.bin 反汇编：0x8FA554 的 lsls #0x1e/beq 与 0x8FA998 的 tst #1/beq。
+     */
+    @Test
+    fun validRecordFlagsAreBit1OnlyHighAndBit0Clear() {
+        assertEquals(0x02, GlasslyWire.REC_VALID)
+        assertEquals(0, GlasslyWire.REC_VALID and 0x01)
+        assertEquals(0x02, GlasslyWire.REC_VALID and 0x02)
+    }
+
+    /**
+     * 记录级 CRC 与帧级 CRC 共用多项式 0x1021，但初值不同：记录用 0xFFFF（模块
+     * 0x8FA5AC 的 movw r0,#0xffff），帧头用 0x0000。两者混用会让模块一路 NACK。
+     */
+    @Test
+    fun recordCrcSeedsWithFfffUnlikeFrameCrc() {
+        val body = byteArrayOf(1, 2, 3, 4, 5)
+        val record = GlasslyWire.recordCrc(body)
+        val frame = GlasslyWire.crc16(body)
+        assertTrue("记录 CRC 必须与帧 CRC 区分开，实际都是 $record", record != frame)
+        // 同一份输入必须稳定，否则重发时模块会判 CRC 不符。
+        assertEquals(record, GlasslyWire.recordCrc(body))
+        assertTrue("CRC 必须是 16 位无符号", record in 0..0xffff)
+    }
+
+    /** 记录头里的 CRC 字段必须落在大端位置 [3..4]，与 len 的位置互不侵占。 */
+    @Test
+    fun recordWritesRecordCrcIntoHeader() {
+        val body = byteArrayOf(9, 8, 7)
+        val crc = GlasslyWire.recordCrc(body)
+        val wire = GlasslyWire.record(GlasslyWire.REC_VALID, body, crc)
+        assertEquals(GlasslyWire.REC_VALID.toByte(), wire[0])
+        assertEquals(3.toByte(), wire[1])
+        assertEquals(0.toByte(), wire[2])
+        assertEquals((crc and 0xff).toByte(), wire[3])
+        assertEquals(((crc shr 8) and 0xff).toByte(), wire[4])
+        assertArrayEquals(body, wire.copyOfRange(5, wire.size))
     }
 }
 
