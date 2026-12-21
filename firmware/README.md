@@ -33,7 +33,7 @@ MD5      143d94e49e0d5db065ffbddfa6cd5550
 
 `SHA256SUMS.txt` 里是同一行，可 `sha256sum -c SHA256SUMS.txt` 校验。
 
-**除 `nuttx_ap.bin` 外的 23 个文件与原厂 1.0.8.13 逐字节一致**（已逐项核对 MD5）。
+**除 `nuttx_ap.bin` 外的 22 个文件与原厂 1.0.8.13 逐字节一致**（已逐项核对 MD5）。
 清单也只在原厂基础上改了 `nuttx_ap.bin` 的 `Size` 与 `Md5` 两项。
 
 ## 怎么做的

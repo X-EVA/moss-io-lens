@@ -142,7 +142,7 @@ APK 里不带大模型，也故意不做首次启动的弹窗引导——说明�
 | SHA-256 | `24e898f0888e6a15e671e5ae433b93de18e8b6026d05987a320fe4a251492617` |
 | 结构 | Strix OS OTA 包：根目录 `OtaFileInfo.json` + `nuttx_ap.bin` / `nuttx_bth.bin` / `nuttx_apc1.bin` / `nuttx_ota.bin` / `hifi.bin` / 各 `nand_*` 分区镜像 |
 | 主镜像 | `nuttx_ap.bin` 9,501,696 B，MD5 `81ee20f6d8c2355b7dd9aab1ad8b615c`，SHA-256 `7d9a7ce1…d279bc8` |
-| 与原厂的关系 | **其余 23 个文件与原厂 1.0.8.13 逐字节一致**；清单只改了 `nuttx_ap.bin` 的 `Size` / `Md5` 两项 |
+| 与原厂的关系 | **其余 22 个文件与原厂 1.0.8.13 逐字节一致**（包内共 23 个文件 + 清单）；清单只改了 `nuttx_ap.bin` 的 `Size` / `Md5` 两项 |
 | 模块 | Glassly CFW，**119,960 字节**，身份串 `GLASSLYCFW-IO/111`（上游 [tetramo-labs/glassly-cfw](https://github.com/tetramo-labs/glassly-cfw)，MIT，见 [firmware/THIRD-PARTY-NOTICES.md](firmware/THIRD-PARTY-NOTICES.md)） |
 | 构建 | 原厂整包替换 `nuttx_ap.bin` 后重算清单打包。**r111 模块本身的构建过程未在本仓库留档**——`lens-native` 的 `patches/` 无 1.0.8.13 符号表，仓库里的补丁清单是从成品反推的。明细见 [firmware/README.md](firmware/README.md) |
 | 台架 | Renode smoke test 11 项全 PASS（配对 / IDENT / DIAG / PAGE / RASTER 双眼像素 1.0 / 手势）；**真机一次没刷过** |
