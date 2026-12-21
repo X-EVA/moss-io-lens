@@ -718,7 +718,10 @@ internal class BridgeService : Service() {
     fun setAppsAnswering(value: Boolean) {
         if (!::glassesApps.isInitialized) return
         glassesApps.answering = value
-        onLog(if (value) "应用通道应答已开启（回 {\"type\":2}）" else "应用通道应答已关闭")
+        onLog(
+            if (value) "应用通道应答已开启（AppList push：type=2 + cmd=sync_apps + version + sync_apps[]）"
+            else "应用通道应答已关闭",
+        )
         notifyUI()
     }
 

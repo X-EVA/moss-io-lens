@@ -65,7 +65,13 @@ class GlassesAppsTest {
         bridge.receive("""{"type":1}""".toByteArray())
 
         assertEquals(1, bridge.requestsSeen)
-        assertEquals(listOf("""{"type":2}"""), r.sent)
+        // 应答必须是 AppList push：`{"type":2}` 裸回会被 DashboardProtocolController 以
+        // "invalid or missing cmd" 丢掉，固件读的是 sync_apps / version / peer_version。
+        val reply = r.sent.single()
+        assertTrue("应答缺 type=2：$reply", reply.contains("\"type\":2"))
+        assertTrue("应答缺 sync_apps：$reply", reply.contains("\"sync_apps\""))
+        assertTrue("应答缺 version：$reply", reply.contains("\"version\""))
+        assertTrue("应答缺 peer_version：$reply", reply.contains("\"peer_version\""))
         assertEquals(true, bridge.lastReplyOk)
         assertEquals(1, bridge.acksSent)
     }

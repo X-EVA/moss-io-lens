@@ -38,8 +38,17 @@ internal class GlassesApps(
     @Volatile var acksSent = 0; private set
     @Volatile var lastReplyOk: Boolean? = null; private set
 
-    /** Answer `type=1` with `{"type":2}`. Off by default so the switch is a deliberate act. */
+    /** Answer `type=1` with an AppList push. Off by default so the switch is a deliberate act. */
     @Volatile var answering = false
+
+    /**
+     * 固件的 AppListSyncController 打的是这两行：
+     *   `AppListSync: request peer_version=%d connected=%d reply_sent=%d`
+     *   `AppListSync: push accepted connected=%d peer_version=%d local_version=%d peer_apps=%u displayed_apps=%u`
+     * 也就是说 `{"type":1}` 是它在要 AppList，回一个空的 `{"type":2}` 既没有 `sync_apps`
+     * 也没有 `version`，第一关就过不去。这里按它读的字段名组装。
+     */
+    @Volatile var appsVersion = 1
 
     /** True once the glasses have told us what they carry, on any connection. */
     val announced get() = apps.isNotEmpty()
@@ -85,13 +94,13 @@ internal class GlassesApps(
                     changed()
                     return
                 }
-                // The reply is a guess: same channel, same framing, "you are answered".
-                send("""{"type":2}""".toByteArray(Charsets.UTF_8)) { result ->
+                val reply = appListPush()
+                send(reply.toByteArray(Charsets.UTF_8)) { result ->
                     lastReplyOk = result.isSuccess
                     if (result.isSuccess) acksSent++
                     log(
                         "应用通道应答 #${requestsSeen}：" +
-                            result.fold({ "已发送" }, { "失败 ${it.message ?: it.javaClass.simpleName}" }),
+                            result.fold({ "已发送 $reply" }, { "失败 ${it.message ?: it.javaClass.simpleName}" }),
                     )
                     changed()
                 }
@@ -99,5 +108,15 @@ internal class GlassesApps(
             }
             else -> log("应用通道未知帧 type=${json.optInt("type", -1)} len=${payload.size}")
         }
+    }
+
+    /**
+     * AppList push：把眼镜先前上报的 7 个程序原样回给它，附上 version 与 peer_version。
+     * 字段名取自固件日志里的 `sync_apps` / `peer_version` / `local_version`。
+     */
+    private fun appListPush(): String {
+        val entries = apps.joinToString(",") { """{"id":"${it.id}","version":"${it.version}"}""" }
+        return """{"type":2,"cmd":"sync_apps","version":$appsVersion,""" +
+            """"peer_version":$appsVersion,"sync_apps":[$entries]}"""
     }
 }
