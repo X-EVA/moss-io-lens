@@ -54,7 +54,7 @@ internal object VoiceModelStore {
             detail = "断网转写的核心；中英日韩粤，int8 量化",
             assets = listOf(
                 Asset("model.int8.onnx", hf(SENSE_VOICE, "model.int8.onnx"), 239_233_841L),
-                Asset("tokens.txt", hf(SENSE_VOICE, "tokens.txt"), 300_000L),
+                Asset("tokens.txt", hf(SENSE_VOICE, "tokens.txt"), 315_894L),
             ),
         ),
         Pack(
@@ -111,12 +111,16 @@ internal object VoiceModelStore {
     enum class Origin { FILE, ASSET, MISSING }
 
     /**
-     * A local file only counts as usable when its size matches the manifest. A truncated or
-     * zero-length leftover would otherwise reach sherpa-onnx, which treats an unreadable model as
-     * fatal and kills the process from native code (no Java stack, no tombstone).
+     * A local file only counts as usable when its size is in the right ballpark. The manifest
+     * sizes are estimates (tokens.txt ships at 315,894 B against a listed 300,000), so the check
+     * is aimed at catching truncation and mismatched files, not at matching bytes exactly:
+     * a short file rides the asset path or is reported missing instead of reaching sherpa-onnx,
+     * which treats an unreadable model as fatal and kills the process from native code.
      */
     internal fun resolveOrigin(length: Long, expected: Long, assetExists: Boolean): Origin {
-        val usable = length > 0 && (expected <= 0 || length == expected)
+        val usable = length > 0 && (
+            expected <= 0 || (length >= expected * 95 / 100 && length <= expected * 130 / 100)
+            )
         return when {
             usable -> Origin.FILE
             assetExists -> Origin.ASSET

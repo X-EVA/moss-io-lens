@@ -72,6 +72,8 @@ internal class ConversationController(private val context: Context, private val 
     private var record: ConversationRecord? = null
     private var roundBaseMS = 0L
     private var roundId: String? = null
+    /** 已经交给 agent 的那一轮；NATIVE 不会为同一轮再从后续音频帧里重开 ASR。 */
+    private var deliveredRound: String? = null
     private val pendingSentences = mutableListOf<SpeechSegment>()
     private val pendingAgent = mutableListOf<SpeechSegment>()
     @Volatile private var agentContextGeneration = 0
@@ -277,7 +279,11 @@ internal class ConversationController(private val context: Context, private val 
             val first = ((laneStarts[channel] ?: (roundBaseMS * 16)) - startFrame).coerceIn(0, data.size.toLong()).toInt()
             if (first == data.size) return@forEachIndexed
             val begin = startFrame + first; val selected = if (first == 0) data else data.copyOfRange(first, data.size)
-            if (activeASR[channel] == null) startASR(channel, begin)
+            // 一句话交付给 agent 之后就不要再从后续音频帧里重开一轮：眼镜在 t5 final 之后仍会继续送
+            // 麦克风数据，旧逻辑每帧都因为 activeASR 已清空而重开 ASR，把同一段语音再识别一遍，
+            // 于是同一条气泡里出现"那你开始讲吧。…那你开声"这类重复/倒退片段。
+            // 新的一句在固件侧总是伴随新的唤醒（新 wakeId），届时 deliveredRound 会被清掉。
+            if (activeASR[channel] == null && !(state.source == ConversationSource.NATIVE && deliveredRound == roundId)) startASR(channel, begin)
             activeASR[channel]?.append(selected)
             inputThrough[channel] = startFrame + data.size
             if (!fixedSelf(channel)) engine(channel).accept(selected)
@@ -384,6 +390,7 @@ internal class ConversationController(private val context: Context, private val 
             }
             if (liveBackfill) return@post
             engines.values.forEach { it.beginRound(base / 16) }; drainSentences(); finishRounds(); roundId = wakeId; roundBaseMS = base / 16
+            deliveredRound = null
             lanes().forEach { laneStarts[it] = base }
         } }
     }
@@ -523,7 +530,11 @@ internal class ConversationController(private val context: Context, private val 
             worker.post {
                 if (token != generation || contextGeneration != agentContextGeneration) return@post
                 dispatching = false
-                if (accepted == true) { previous = input.map { it.text }; publish(state.copy(status = "已按来源声道交付本机Agent")); drainAgent() }
+                if (accepted == true) {
+                    // 记下这一轮已经交付：NATIVE 后续音频帧不再重开 ASR（见 process()）。
+                    if (source == ConversationSource.NATIVE) deliveredRound = roundId
+                    previous = input.map { it.text }; publish(state.copy(status = "已按来源声道交付本机Agent")); drainAgent()
+                }
                 else if (accepted == false) { pendingAgent.addAll(0, input); worker.postDelayed({ drainAgent() }, 1_000) }
             }
         }

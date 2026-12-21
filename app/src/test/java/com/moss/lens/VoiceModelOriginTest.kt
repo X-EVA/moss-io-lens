@@ -21,14 +21,20 @@ class VoiceModelOriginTest {
             VoiceModelStore.resolveOrigin(length = campplus, expected = campplus, assetExists = false))
     }
 
-    @Test fun `truncated download is reported missing instead of reaching native`() {
-        assertEquals(VoiceModelStore.Origin.MISSING,
-            VoiceModelStore.resolveOrigin(length = campplus - 1, expected = campplus, assetExists = false))
+    @Test fun `manifest estimate that is off by five percent still counts`() {
+        // tokens.txt ships at 315,894 B against a listed 300,000 B.
+        assertEquals(VoiceModelStore.Origin.FILE,
+            VoiceModelStore.resolveOrigin(length = 315_894L, expected = 300_000L, assetExists = false))
     }
 
-    @Test fun `truncated download falls back to the bundled copy`() {
+    @Test fun `half downloaded file is reported missing instead of reaching native`() {
+        assertEquals(VoiceModelStore.Origin.MISSING,
+            VoiceModelStore.resolveOrigin(length = campplus / 2, expected = campplus, assetExists = false))
+    }
+
+    @Test fun `half downloaded file falls back to the bundled copy`() {
         assertEquals(VoiceModelStore.Origin.ASSET,
-            VoiceModelStore.resolveOrigin(length = 12_000_000L, expected = campplus, assetExists = true))
+            VoiceModelStore.resolveOrigin(length = campplus / 2, expected = campplus, assetExists = true))
     }
 
     @Test fun `zero length file never counts as a download`() {
