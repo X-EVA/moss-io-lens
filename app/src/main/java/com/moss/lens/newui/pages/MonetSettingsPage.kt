@@ -214,6 +214,28 @@ internal fun MonetSettingsPage(model: AppModel) {
                     style = MaterialTheme.typography.labelSmall,
                     color = p.inkFaint,
                 )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("自动摘要", style = MaterialTheme.typography.bodyMedium, color = p.ink)
+                        Text(
+                            "关掉后录音结束不再把完整转写和人物名单发给模型，只保留手动整理。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = p.inkFaint,
+                        )
+                    }
+                    Switch(
+                        checked = cfg.optBoolean("autoSummary", true),
+                        onCheckedChange = { model.setAutoSummary(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = p.onPrimary,
+                            checkedTrackColor = p.primary,
+                            uncheckedThumbColor = p.inkFaint,
+                            uncheckedTrackColor = p.cardRaised,
+                            uncheckedBorderColor = p.hairline,
+                        ),
+                    )
+                }
             }
 
             SoftCard(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {

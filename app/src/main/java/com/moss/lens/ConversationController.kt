@@ -739,7 +739,12 @@ internal class ConversationController(private val context: Context, private val 
     fun clearAutoSamples(id: String) { worker.post { discardLearning(); repository.clearAutoSamples(id); publish(state.copy(people = repository.people)) } }
     private fun day(time: Long) = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate().toString()
     private fun summaryConfigured() = settings.read().let { MobileModelEndpoint.isConfigured(it.optString("modelUrl"), it.optString("modelName"), it.optString("modelKey")) }
-    fun summarize(recordId: String) { worker.post { enqueueSummary(recordId, "manual") } }
+    /**
+     * 自动摘要开关。原先没有这个开关：只要配了模型，每段录音结束、每 15 秒滚动、每天结束
+     * 都会把完整转写和人物名单发给模型，用户没有任何办法只保留手动整理。
+     */
+    private fun autoSummaryEnabled() = runCatching { settings.read().optBoolean("autoSummary", true) }.getOrDefault(true)
+    fun summarize(recordId: String) { worker.post { enqueueSummary(recordId, "manual", manual = true) } }
     private fun scheduleDaySummaries(includeToday: Boolean) {
         if (!summaryConfigured()) return
         val today = LocalDate.now().toString()
@@ -752,8 +757,8 @@ internal class ConversationController(private val context: Context, private val 
             sources.maxByOrNull { it.createdAt }?.let { enqueueSummary(it.id, "day_end", date) }
         }
     }
-    private fun enqueueSummary(id: String, kind: String, date: String = "") {
-        if (!summaryConfigured() || activeSummary == Triple(id, kind, date) || summaryJobs.any { it.first == id && it.second == kind && it.third == date }) return
+    private fun enqueueSummary(id: String, kind: String, date: String = "", manual: Boolean = false) {
+        if ((!manual && !autoSummaryEnabled()) || !summaryConfigured() || activeSummary == Triple(id, kind, date) || summaryJobs.any { it.first == id && it.second == kind && it.third == date }) return
         summaryJobs += Triple(id, kind, date); drainSummaries()
     }
     private fun drainSummaries() {

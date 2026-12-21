@@ -123,6 +123,24 @@ internal fun TalkSheet(model: com.moss.lens.AppModel, onClose: () -> Unit) {
                 }
             }
 
+            // 声音登记模式原本只能录不能存：保存按钮在已经走不到的旧语音设置页里。
+            if (mode == ConversationMode.ENROLL || conv.mode == ConversationMode.ENROLL) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "人声 ${conv.enrollmentTotalSeconds.toInt()} 秒 · 一致样本 ${conv.enrollmentSeconds.toInt()} 秒",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LensColors.TextMuted,
+                )
+                Spacer(Modifier.height(6.dp))
+                Pill(
+                    "保存我的声音",
+                    conv.enrollmentReady || conv.enrollmentCanConfirm,
+                    onClick = {
+                        model.attempt { model.service().conversations.saveEnrollment("我", true, null) }
+                    },
+                )
+            }
+
             Spacer(Modifier.height(18.dp))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(

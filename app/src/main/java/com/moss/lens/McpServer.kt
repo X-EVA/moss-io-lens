@@ -49,9 +49,19 @@ internal class McpServer(
     private val running = AtomicBoolean(false)
     private var server: ServerSocket? = null
     private val seq = AtomicInteger(0)
-    private val pool = Executors.newFixedThreadPool(4) { r ->
-        Thread(r, "mcp-http-${seq.incrementAndGet()}").apply { isDaemon = true }
-    }
+    /**
+     * Bounded on purpose. An unbounded queue behind a fixed pool meant a client that opened
+     * connections and never sent a request line could pile up work indefinitely; the accept
+     * loop now gets a rejection and closes the socket instead.
+     */
+    private val pool = java.util.concurrent.ThreadPoolExecutor(
+        4, 4, 60, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.ArrayBlockingQueue(16),
+        { r -> Thread(r, "mcp-http-${seq.incrementAndGet()}").apply { isDaemon = true } },
+        java.util.concurrent.ThreadPoolExecutor.AbortPolicy(),
+    )
+    /** Connections currently being served, so stop() can cut them instead of leaking them. */
+    private val live = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
 
     fun start() {
         if (running.get()) return
@@ -65,7 +75,12 @@ internal class McpServer(
         pool.execute {
             while (running.get()) {
                 val client = runCatching { s.accept() }.getOrNull() ?: continue
-                pool.execute { runCatching { serve(client) }.onFailure { log("MCP error ${it.javaClass.simpleName}") } }
+                try {
+                    pool.execute { runCatching { serve(client) }.onFailure { log("MCP error ${it.javaClass.simpleName}") } }
+                } catch (rejected: java.util.concurrent.RejectedExecutionException) {
+                    runCatching { client.close() }
+                    log("MCP 连接已满，丢弃新连接")
+                }
             }
         }
     }
@@ -74,14 +89,22 @@ internal class McpServer(
         running.set(false)
         runCatching { server?.close() }
         server = null
+        // stopService() used to leave the sockets of in-flight requests open: the handler kept
+        // running against a service that was already gone.
+        live.toList().forEach { runCatching { it.close() } }
+        live.clear()
     }
 
     // ---- http ---------------------------------------------------------------------------------
 
     private fun serve(client: Socket) = client.use { sock ->
-        sock.soTimeout = 15_000
-        val input = BufferedInputStream(sock.getInputStream())
-        val head = readHead(input) ?: return
+        live.add(sock)
+        try {
+            // The request head is read before anything is authenticated, so a client that opens a
+            // connection and stalls would hold a pool thread for the whole timeout.
+            sock.soTimeout = 5_000
+            val input = BufferedInputStream(sock.getInputStream())
+            val head = readHead(input) ?: return
         val lines = head.split("\r\n")
         val requestLine = lines.firstOrNull().orEmpty().split(" ")
         val method = requestLine.getOrNull(0).orEmpty()
@@ -123,20 +146,29 @@ internal class McpServer(
             else -> return reply(out, 200, errorResponse(id, -32601, "method not found: $methodName"))
         }
         reply(out, 200, JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result))
+        } finally { live.remove(sock) }
     }
 
     private fun callTool(params: JSONObject): JSONObject {
         val name = params.optString("name")
         val args = params.optJSONObject("arguments") ?: JSONObject()
         val latch = CountDownLatch(1)
+        // A tool that outlives the timeout keeps running underneath and calls back later. Its
+        // result is dropped here rather than written into a response that already went out.
+        val abandoned = java.util.concurrent.atomic.AtomicBoolean(false)
         var text = ""
         var isError = false
         call(name, args) { r ->
+            if (abandoned.get()) {
+                log("MCP 工具 $name 超时后仍在执行，结果已丢弃（写操作靠 request_id 去重）")
+                return@call
+            }
             r.onSuccess { text = it.toString() }
                 .onFailure { isError = true; text = it.message ?: it.javaClass.simpleName }
             latch.countDown()
         }
         if (!latch.await(TOOL_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            abandoned.set(true)
             isError = true
             text = "TOOL_TIMEOUT: $name 超过 ${TOOL_TIMEOUT_MS}ms 未返回"
         }

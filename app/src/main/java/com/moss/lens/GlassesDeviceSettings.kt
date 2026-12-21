@@ -10,9 +10,20 @@ internal fun JSONObject.deviceInt(key: String): Int? = (opt(key) as? Number)?.to
 internal fun JSONObject.deviceFlag(key: String): Boolean? = when (val value = opt(key)) {
     is Boolean -> value; is Number -> value.toInt() == 1; else -> null
 }
-internal class GlassesDeviceSettings(private val requests: GlassesRequests, private val changed: () -> Unit) {
+internal class GlassesDeviceSettings(
+    private val requests: GlassesRequests,
+    private val changed: () -> Unit,
+    /** 把「用户关过唤醒」写进设置，否则重开 App 之后又会被自动恢复顶回来。 */
+    private val persistWakeOff: (Boolean) -> Unit = {},
+) {
     @Volatile var state = DeviceSettingsState(); private set
     private val reported = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * 用户在 App 里明确把语音唤醒关掉过。连接时那条「眼镜报关闭就自动打开」的同步逻辑，
+     * 原本会把用户刚关的东西又顶回来，所以这里记住选择，重连时不再自动恢复。
+     */
+    @Volatile var wakeOffByUser = false
     fun refresh() = perform { readAll(); "已读取眼镜当前设置" }
     fun disconnected() { state = DeviceSettingsState(); reported.clear(); changed() }
     private fun readAll() {
@@ -124,8 +135,12 @@ internal class GlassesDeviceSettings(private val requests: GlassesRequests, priv
         values.forEach { (key, value) -> require(key in setOf("mic_switch", "led_light", "led_auto_light", "log_switch")); data.put(key, if (value) 1 else 0) }
         apply("privacy_config", 5, 6, payload(data = data.toString()), "privacyConfig") { s -> values.all { (key, value) -> s.settings.optJSONObject("privacyConfig")?.deviceFlag(key) == value } }
     }
-    fun voiceWake(enabled: Boolean) = apply("set_ai_voice_wakeup", 16, 17, payload(mode = if (enabled) 1 else 0), "voiceAssistantConfig") {
-        it.settings.optJSONObject("voiceAssistantConfig")?.deviceFlag("voiceWakeup") == enabled
+    fun voiceWake(enabled: Boolean) {
+        wakeOffByUser = !enabled
+        runCatching { persistWakeOff(!enabled) }
+        apply("set_ai_voice_wakeup", 16, 17, payload(mode = if (enabled) 1 else 0), "voiceAssistantConfig") {
+            it.settings.optJSONObject("voiceAssistantConfig")?.deviceFlag("voiceWakeup") == enabled
+        }
     }
 
     /** On FULL connect, read the glasses config and restore voice wake if it came up disabled. */
@@ -135,7 +150,10 @@ internal class GlassesDeviceSettings(private val requests: GlassesRequests, priv
             if (!state.loaded) readAll()
             val config = state.settings.optJSONObject("voiceAssistantConfig")
             val current = config?.deviceFlag("voiceWakeup")
-            if (current == false) {
+            if (wakeOffByUser) {
+                VoiceDiag.log("STEP_VOICEWAKE skip wakeup=$current：用户已关闭，不自动恢复")
+                state.notice
+            } else if (current == false) {
                 val message = applyBlocking("set_ai_voice_wakeup", 16, 17, payload(mode = 1), "voiceAssistantConfig") {
                     it.settings.optJSONObject("voiceAssistantConfig")?.deviceFlag("voiceWakeup") == true
                 }

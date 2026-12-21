@@ -133,10 +133,14 @@ internal class AppModel(application: Application) : AndroidViewModel(application
     var batteryExempt by mutableStateOf(false)
         private set
 
-    fun setAlwaysOnMode(enabled: Boolean) {
-        alwaysOn = enabled
+    fun setAlwaysOnMode(enabled: Boolean) {        alwaysOn = enabled
         settings.save(settings.read().put("alwaysOn", enabled))
         if (enabled) BridgeService.ensureRunning(context) else { BridgeService.stopRunning(context); bridge?.standDown() }
+        main.postDelayed({ refresh() }, 300)
+    }
+
+    fun setAutoSummary(enabled: Boolean) {
+        settings.save(settings.read().put("autoSummary", enabled))
         main.postDelayed({ refresh() }, 300)
     }
 

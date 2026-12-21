@@ -206,7 +206,10 @@ internal class BridgeService : Service() {
             glasslyProbe = { glassly.probeIdent() },
         )
         requests = GlassesRequests(main, connection::sendFrame)
-        deviceSettings = GlassesDeviceSettings(requests, ::notifyUI)
+        deviceSettings = GlassesDeviceSettings(requests, ::notifyUI, { off ->
+            runCatching { val next = settings.read(); next.put("wakeOffByUser", off); settings.save(next) }
+        })
+        deviceSettings.wakeOffByUser = runCatching { settings.read().optBoolean("wakeOffByUser", false) }.getOrDefault(false)
         content = CompanionContent(this, requests, { connection.resolvedClassicAddress?.takeIf { state.link.phase == LinkPhase.FULL } }, ::notifyUI)
         teleprompter = TeleprompterLibrary(this, requests, ::notifyUI)
         agentServer = LocalAgentServer(main, settings, ::notifyUI, {
@@ -822,14 +825,19 @@ internal class BridgeService : Service() {
         // The relay's encrypted outbox accepts work even while DSH or the network is unavailable.
         val queued = { message: String? ->
             if (message != null) conversations.report(message)
-            agent.harness.submit(request.text, request.context + "\n入队时刻：${java.time.ZonedDateTime.now()}（交付时由外部Agent更新当前时间）", input = input) { result ->
-                result.fold({ answer -> deliverExternalVoice(request.text, answer, input) }, { conversations.report(it.message ?: "外部Agent任务未完成") })
+            // 补转写的文字不进任何能执行工具的链路：外部 Agent 那边同样能写待办、发通知。
+            if (!request.backfill) {
+                agent.harness.submit(request.text, request.context + "\n入队时刻：${java.time.ZonedDateTime.now()}（交付时由外部Agent更新当前时间）", input = input) { result ->
+                    result.fold({ answer -> deliverExternalVoice(request.text, answer, input) }, { conversations.report(it.message ?: "外部Agent任务未完成") })
+                }
             }
         }
         val config = settings.read()
         // 本地 Agent 优先（若用户在设置里选择 local 且填了模型 Key）：语音轮走同进程 agent loop，
         // 不经 DSH Go。失败/无正文时由 answerLocally 返回结构化错误，我们在下面的回调里明确提示并兜底。
-        if ((request.source == ConversationSource.NATIVE || request.source == ConversationSource.ALWAYS_ON) && agent.localAvailable()) {
+        // backfill 是旧录音补转写出来的文字：它只该进记录，不该再进能执行工具的 Agent 循环，
+        // 否则一段几小时前的会议内容会重新触发写待办、发通知、动日历。
+        if ((request.source == ConversationSource.NATIVE || request.source == ConversationSource.ALWAYS_ON) && !request.backfill && agent.localAvailable()) {
             VoiceDiag.log("STEP1 voice->localBrain text=${VoiceDiag.snippet(request.text)}")
             // 逐字上屏：模型一边写一边推 t32(isFinal=false)，镜片上才会滚动。
             // 以前这里不传 onDelta，语音只能等全文写完再整块发，看起来就是"没有滚动"。
@@ -911,6 +919,16 @@ internal class BridgeService : Service() {
         val wakeMatches0 = wake0 == voiceTransport.wakeId
         VoiceDiag.log("STEP3 deliverExternalVoice source=$source0 wake=$wake0 wakeMatches=$wakeMatches0 nativeActive=$nativeActive0 answerLen=${answer.length} answer=${VoiceDiag.snippet(answer)}")
         if (answer.isBlank()) { VoiceDiag.log("STEP3 DROP reason=blank_answer"); return }
+        // 这一轮是否还在。用户已经停止收音、或已经换了下一轮唤醒，迟到的回答不该再上镜屏、
+        // 也不该写进记录——否则记录里会出现一段没人听过的回答。
+        val sourceForTurn = input.optString("source", "ALWAYS_ON")
+        val wakeForTurn = input.optString("wakeId").takeUnless { it.isBlank() || it == "null" }
+        val stillCurrent = when (sourceForTurn) {
+            "NATIVE" -> wakeForTurn == null || (wakeForTurn == voiceTransport.wakeId && voiceTransport.nativeActive)
+            "REALTIME" -> input.optLong("realtimeRequest") == latestRealtimeRequest
+            else -> true
+        }
+        if (!stillCurrent) { VoiceDiag.log("STEP3 DROP reason=stale_turn source=$sourceForTurn wake=$wakeForTurn liveWake=${voiceTransport.wakeId}"); return }
         if (glasslyActive) { pushGlasslyLine(answer); VoiceDiag.log("STEP3 glassly answer pushed len=${answer.length}") }
         val id = input.optString("recordId")
         if (id.isNotBlank()) {
