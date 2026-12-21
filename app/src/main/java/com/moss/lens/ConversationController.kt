@@ -329,7 +329,9 @@ internal class ConversationController(private val context: Context, private val 
             if (token != generation || epoch != asrEpoch) return@post
             if (activeASR[channel] === round) activeASR.remove(channel)
             if (replaying) { replayFailed = true; deferredProcessing = true; nextBackfillAt = System.currentTimeMillis() + 60_000; stop() }
-            else { pauseLive("通道$channel：$message"); if (closing) completeStop() }
+            // drainTimeout != null：stop() 的保存步骤已经跑完，正在等各路转写。还没跑完时不在这里收尾，
+            // 否则这里收一次、保存步骤跑完再收一次（录音还没写完就先宣布结束）。
+            else { pauseLive("通道$channel：$message"); if (closing && drainTimeout != null) completeStop() }
         } }
         val onCompleted: () -> Unit = { worker.post {
             rounds.remove(round)
@@ -338,7 +340,7 @@ internal class ConversationController(private val context: Context, private val 
                 val end = info.endFrame
                 val localEnd = if (fixedSelf(channel)) inputThrough[channel] ?: 0 else engine(channel).analyzedThroughMS * 16
                 if (end != null && localEnd >= end && pendingSentences.none { it.sourceChannel == channel && it.endMS * 16 <= end }) commitCursor(channel, end)
-                if (closing && rounds.isEmpty()) completeStop()
+                if (closing && rounds.isEmpty() && drainTimeout != null) completeStop()
                 else if (activeASR[channel] === round) { activeASR.remove(channel); if (liveBackfill) pauseLive("通道$channel 本轮结束，稍后继续追赶") }
                 drainAgent()
             }
